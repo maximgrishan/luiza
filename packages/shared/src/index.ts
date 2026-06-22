@@ -1,0 +1,248 @@
+import { z } from 'zod'
+
+export const paymentTypeSchema = z.enum(['hourly', 'fixed'])
+export const projectStatusSchema = z.enum(['active', 'paused', 'completed', 'archived'])
+export const taskStatusSchema = z.enum(['todo', 'in_progress', 'done', 'cancelled'])
+export const goalStatusSchema = z.enum(['not_started', 'in_progress', 'completed'])
+
+export const idSchema = z.uuid()
+export const dateSchema = z.iso.date()
+export const dateTimeSchema = z.iso.datetime({ offset: true })
+export const moneySchema = z.number().finite().nonnegative()
+export const optionalMoneySchema = moneySchema.nullable()
+
+const nullableString = z.string().trim().nullable()
+const optionalTrimmedString = z.string().trim().optional()
+
+export const profileSchema = z.object({
+  id: idSchema,
+  email: z.email(),
+  fullName: z.string().trim().nullable(),
+})
+
+export const projectSchema = z.object({
+  id: idSchema,
+  userId: idSchema,
+  name: z.string().trim().min(1).max(120),
+  description: nullableString,
+  paymentType: paymentTypeSchema,
+  hourlyRate: optionalMoneySchema,
+  fixedAmount: optionalMoneySchema,
+  color: z.string().regex(/^#([0-9A-Fa-f]{6})$/),
+  status: projectStatusSchema,
+  createdAt: dateTimeSchema,
+  updatedAt: dateTimeSchema,
+})
+
+const projectPayloadBaseSchema = z.object({
+  name: z.string().trim().min(1).max(120),
+  description: z.string().trim().max(2000).optional().nullable(),
+  paymentType: paymentTypeSchema,
+  hourlyRate: optionalMoneySchema.optional(),
+  fixedAmount: optionalMoneySchema.optional(),
+  color: z.string().regex(/^#([0-9A-Fa-f]{6})$/),
+  status: projectStatusSchema.default('active'),
+})
+
+const refineProjectPayment = (
+  value: { paymentType?: 'hourly' | 'fixed'; hourlyRate?: number | null; fixedAmount?: number | null },
+  ctx: z.RefinementCtx,
+) => {
+  if (value.paymentType === 'hourly' && value.hourlyRate == null) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['hourlyRate'],
+      message: 'Hourly rate is required for hourly projects',
+    })
+  }
+
+  if (value.paymentType === 'fixed' && value.fixedAmount == null) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['fixedAmount'],
+      message: 'Fixed amount is required for fixed projects',
+    })
+  }
+}
+
+export const projectPayloadSchema = projectPayloadBaseSchema.superRefine(refineProjectPayment)
+
+export const projectUpdateSchema = projectPayloadBaseSchema
+  .partial()
+  .superRefine(refineProjectPayment)
+  .refine((value) => Object.keys(value).length > 0, 'At least one field is required')
+
+export const taskSchema = z.object({
+  id: idSchema,
+  userId: idSchema,
+  projectId: idSchema,
+  title: z.string().trim().min(1).max(160),
+  description: nullableString,
+  startAt: dateTimeSchema,
+  endAt: dateTimeSchema,
+  paymentAmount: moneySchema,
+  status: taskStatusSchema,
+  createdAt: dateTimeSchema,
+  updatedAt: dateTimeSchema,
+})
+
+const taskPayloadBaseSchema = z.object({
+  projectId: idSchema,
+  title: z.string().trim().min(1).max(160),
+  description: z.string().trim().max(4000).optional().nullable(),
+  startAt: dateTimeSchema,
+  endAt: dateTimeSchema,
+  paymentAmount: moneySchema,
+  status: taskStatusSchema.default('todo'),
+})
+
+const refineTaskDates = (
+  value: { startAt?: string; endAt?: string },
+  ctx: z.RefinementCtx,
+) => {
+  if (value.startAt && value.endAt && new Date(value.endAt).getTime() < new Date(value.startAt).getTime()) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['endAt'],
+      message: 'End date must be later than start date',
+    })
+  }
+}
+
+export const taskPayloadSchema = taskPayloadBaseSchema.superRefine(refineTaskDates)
+
+export const taskUpdateSchema = taskPayloadBaseSchema
+  .partial()
+  .superRefine(refineTaskDates)
+  .refine((value) => Object.keys(value).length > 0, 'At least one field is required')
+
+export const tasksFilterSchema = z.object({
+  projectId: idSchema.optional(),
+  status: taskStatusSchema.optional(),
+  from: optionalTrimmedString,
+  to: optionalTrimmedString,
+  archived: z
+    .enum(['true', 'false'])
+    .optional()
+    .transform((value) => value === 'true'),
+})
+
+export const scheduleEntrySchema = z.object({
+  id: idSchema,
+  userId: idSchema,
+  entryDate: dateSchema,
+  content: z.string().trim().min(1).max(4000),
+  taskId: idSchema.nullable(),
+  sortOrder: z.number().int(),
+  createdAt: dateTimeSchema,
+  updatedAt: dateTimeSchema,
+})
+
+export const scheduleEntryPayloadSchema = z.object({
+  entryDate: dateSchema,
+  content: z.string().trim().min(1).max(4000),
+  taskId: idSchema.nullable().optional(),
+  sortOrder: z.number().int().optional(),
+})
+
+export const scheduleEntryUpdateSchema = scheduleEntryPayloadSchema.partial().refine(
+  (value) => Object.keys(value).length > 0,
+  'At least one field is required',
+)
+
+export const scheduleFilterSchema = z.object({
+  from: dateSchema,
+  to: dateSchema,
+})
+
+export const goalSchema = z.object({
+  id: idSchema,
+  userId: idSchema,
+  title: z.string().trim().min(1).max(160),
+  description: nullableString,
+  targetDate: dateSchema.nullable(),
+  status: goalStatusSchema,
+  createdAt: dateTimeSchema,
+  updatedAt: dateTimeSchema,
+})
+
+export const goalPayloadSchema = z.object({
+  title: z.string().trim().min(1).max(160),
+  description: z.string().trim().max(4000).optional().nullable(),
+  targetDate: dateSchema.optional().nullable(),
+  status: goalStatusSchema.default('not_started'),
+})
+
+export const goalUpdateSchema = goalPayloadSchema.partial().refine(
+  (value) => Object.keys(value).length > 0,
+  'At least one field is required',
+)
+
+export const goalStepSchema = z.object({
+  id: idSchema,
+  goalId: idSchema,
+  title: z.string().trim().min(1).max(160),
+  startAt: dateTimeSchema.nullable(),
+  endAt: dateTimeSchema.nullable(),
+  status: goalStatusSchema,
+  sortOrder: z.number().int(),
+  createdAt: dateTimeSchema,
+  updatedAt: dateTimeSchema,
+})
+
+const goalStepPayloadBaseSchema = z.object({
+  title: z.string().trim().min(1).max(160),
+  startAt: dateTimeSchema.optional().nullable(),
+  endAt: dateTimeSchema.optional().nullable(),
+  status: goalStatusSchema.default('not_started'),
+  sortOrder: z.number().int().optional(),
+})
+
+const refineGoalStepDates = (
+  value: { startAt?: string | null; endAt?: string | null },
+  ctx: z.RefinementCtx,
+) => {
+  if (value.startAt && value.endAt && new Date(value.endAt).getTime() < new Date(value.startAt).getTime()) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['endAt'],
+      message: 'End date must be later than start date',
+    })
+  }
+}
+
+export const goalStepPayloadSchema = goalStepPayloadBaseSchema.superRefine(refineGoalStepDates)
+
+export const goalStepUpdateSchema = goalStepPayloadBaseSchema
+  .partial()
+  .superRefine(refineGoalStepDates)
+  .refine((value) => Object.keys(value).length > 0, 'At least one field is required')
+
+export const authCredentialsSchema = z.object({
+  email: z.email(),
+  password: z.string().min(6).max(128),
+})
+
+export type Profile = z.infer<typeof profileSchema>
+export type Project = z.infer<typeof projectSchema>
+export type PaymentType = z.infer<typeof paymentTypeSchema>
+export type ProjectStatus = z.infer<typeof projectStatusSchema>
+export type ProjectPayload = z.infer<typeof projectPayloadSchema>
+export type ProjectUpdate = z.infer<typeof projectUpdateSchema>
+export type Task = z.infer<typeof taskSchema>
+export type TaskStatus = z.infer<typeof taskStatusSchema>
+export type TaskPayload = z.infer<typeof taskPayloadSchema>
+export type TaskUpdate = z.infer<typeof taskUpdateSchema>
+export type TasksFilter = z.infer<typeof tasksFilterSchema>
+export type ScheduleEntry = z.infer<typeof scheduleEntrySchema>
+export type ScheduleEntryPayload = z.infer<typeof scheduleEntryPayloadSchema>
+export type ScheduleEntryUpdate = z.infer<typeof scheduleEntryUpdateSchema>
+export type ScheduleFilter = z.infer<typeof scheduleFilterSchema>
+export type Goal = z.infer<typeof goalSchema>
+export type GoalStatus = z.infer<typeof goalStatusSchema>
+export type GoalPayload = z.infer<typeof goalPayloadSchema>
+export type GoalUpdate = z.infer<typeof goalUpdateSchema>
+export type GoalStep = z.infer<typeof goalStepSchema>
+export type GoalStepPayload = z.infer<typeof goalStepPayloadSchema>
+export type GoalStepUpdate = z.infer<typeof goalStepUpdateSchema>
+export type AuthCredentials = z.infer<typeof authCredentialsSchema>
