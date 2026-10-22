@@ -59,8 +59,8 @@ const AppRoutes = ({ session, refreshSession }: { session: Session | null; refre
       <Route path="/login" element={session ? <Navigate to="/tasks" replace /> : <LoginPage onSuccess={refreshSession} />} />
       <Route path="/" element={session ? <ProtectedLayout session={session} /> : <Navigate to="/login" replace />}>
         <Route index element={<Navigate to="/tasks" replace />} />
-        <Route path="/tasks" element={<TasksPage mode="mine" />} />
-        <Route path="/tasks/all" element={<TasksPage mode="all" />} />
+        <Route path="/tasks" element={<TasksPage />} />
+        <Route path="/tasks/all" element={<Navigate to="/tasks" replace />} />
         <Route path="/projects" element={<ProjectsPage />} />
         <Route path="/schedule" element={<SchedulePage />} />
         <Route path="/goals" element={<GoalsPage />} />
@@ -97,8 +97,8 @@ function App() {
 
   if (isLoading) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-[var(--surface)]">
-        <LoaderCircle className="h-5 w-5 animate-spin text-[var(--text-muted)]" />
+      <div className="flex min-h-screen items-center justify-center bg-background">
+        <LoaderCircle className="size-5 animate-spin text-muted-foreground" />
       </div>
     )
   }

@@ -1,33 +1,54 @@
 import { zodResolver } from '@hookform/resolvers/zod'
-import type { ScheduleEntry, ScheduleEntryPayload, Task } from '@laiza/shared'
-import { scheduleEntryPayloadSchema } from '@laiza/shared'
+import type { ScheduleEntry, ScheduleEntryPayload, Task } from '@luiza/shared'
+import { scheduleEntryPayloadSchema, plainTextFromHtml, type ScheduleStatus } from '@luiza/shared'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { addMonths, addWeeks, eachDayOfInterval, format, subMonths, subWeeks } from 'date-fns'
+import { ru } from 'date-fns/locale'
 import { Pencil, Plus, Trash2 } from 'lucide-react'
 import { useMemo, useState } from 'react'
-import { useForm } from 'react-hook-form'
+import { useForm, Controller } from 'react-hook-form'
 import { z } from 'zod'
+import { DatePicker, Select } from '../components/form-controls'
+import { RichTextEditor } from '../components/rich-text-editor'
 import {
   Button,
   EmptyState,
   Field,
-  InputClassName,
   LoadingBlock,
   PageHeader,
   SectionGroup,
   Sheet,
+  SheetContent,
+  SheetHeader,
+  SheetTitle,
+  StatusBadge,
   Tabs,
-  TextareaClassName,
+  TabsList,
+  TabsTrigger,
 } from '../components/ui'
 import { api } from '../lib/api'
-import { buildMonthRange, buildWeekRange, formatDateLabel, formatRangeDate } from '../lib/utils'
+import { scheduleStatusLabel } from '../lib/labels'
+import { buildMonthRange, buildWeekRange, formatDateTimeLabel, formatRangeDate } from '../lib/utils'
 
 type ViewMode = 'week' | 'month'
 
+const scheduleStatusOptions: { value: ScheduleStatus; label: string }[] = [
+  { value: 'not_started', label: scheduleStatusLabel.not_started },
+  { value: 'in_progress', label: scheduleStatusLabel.in_progress },
+  { value: 'done', label: scheduleStatusLabel.done },
+]
+
+const scheduleStatusTone: Record<ScheduleStatus, 'gray' | 'yellow' | 'green'> = {
+  not_started: 'gray',
+  in_progress: 'yellow',
+  done: 'green',
+}
+
 const scheduleEntryFormSchema = z.object({
   entryDate: z.string().min(1),
-  content: z.string().trim().min(1),
+  content: z.string().max(32000).refine((value) => plainTextFromHtml(value).length > 0, 'Введите текст'),
   taskId: z.string().optional(),
+  status: z.enum(['not_started', 'in_progress', 'done']),
   sortOrder: z.number().int().optional(),
 })
 
@@ -94,24 +115,22 @@ export const SchedulePage = () => {
 
     return days.map((day) => ({
       key: format(day, 'yyyy-MM-dd'),
-      label: format(day, mode === 'week' ? 'EEEE, d MMM' : 'd MMMM'),
+      label: format(day, mode === 'week' ? 'EEEE, d MMM' : 'd MMMM', { locale: ru }),
       items: entries.filter((entry) => entry.entryDate === format(day, 'yyyy-MM-dd')),
     }))
   }, [days, scheduleQuery.data?.items, mode])
 
   return (
-    <div className="min-h-screen bg-[var(--surface)]">
+    <div className="min-h-full bg-background">
       <PageHeader
         title="Расписание"
         tabs={
-          <Tabs
-            active={mode}
-            onChange={(value) => setMode(value as ViewMode)}
-            items={[
-              { value: 'week', label: 'Неделя' },
-              { value: 'month', label: 'Месяц' },
-            ]}
-          />
+          <Tabs value={mode} onValueChange={(value) => setMode(value as ViewMode)}>
+            <TabsList>
+              <TabsTrigger value="week">Неделя</TabsTrigger>
+              <TabsTrigger value="month">Месяц</TabsTrigger>
+            </TabsList>
+          </Tabs>
         }
         actions={
           <div className="flex items-center gap-2">
@@ -139,7 +158,7 @@ export const SchedulePage = () => {
           </div>
         }
       />
-      <div className="space-y-4 px-8 py-6">
+      <div className="space-y-3 px-5 py-4">
         {scheduleQuery.isLoading ? (
           <LoadingBlock />
         ) : grouped.every((day) => day.items.length === 0) ? (
@@ -159,36 +178,40 @@ export const SchedulePage = () => {
                       entryDate: day.key,
                       content: '',
                       taskId: null,
+                      status: 'not_started',
                       sortOrder: 0,
                       createdAt: '',
                       updatedAt: '',
                     })
                     setIsSheetOpen(true)
                   }}
-                  className="text-[12px] font-medium text-[var(--accent)]"
+                  className="text-xs font-medium text-primary"
                 >
                   + Добавить
                 </button>
               }
             >
               {day.items.length === 0 ? (
-                <div className="px-5 py-4 text-[13px] text-[var(--text-muted)]">Нет записей</div>
+                <div className="px-5 py-4 text-[13px] text-muted-foreground">Нет записей</div>
               ) : (
-                <div className="divide-y divide-[var(--line)]">
+                <div className="divide-y divide-border">
                   {day.items.map((entry) => {
                     const task = entry.taskId ? taskMap.get(entry.taskId) : null
                     return (
-                      <div key={entry.id} className="grid h-11 grid-cols-[minmax(260px,2fr)_1fr_auto] items-center gap-4 px-5 text-[13px]">
-                        <div className="truncate">{entry.content}</div>
-                        <div className="truncate text-[var(--text-secondary)]">{task ? task.title : 'Без задачи'}</div>
-                        <div className="flex justify-end gap-1">
+                      <div key={entry.id} className="flex items-center gap-3 px-3 py-2 text-sm">
+                        <div className="flex min-w-0 flex-1 items-center gap-3">
+                          <div className="truncate">{plainTextFromHtml(entry.content) || '—'}</div>
+                          <div className="truncate text-muted-foreground">{task ? task.title : 'Без задачи'}</div>
+                        </div>
+                        <StatusBadge label={scheduleStatusLabel[entry.status]} tone={scheduleStatusTone[entry.status]} />
+                        <div className="flex shrink-0 justify-end">
                           <button
                             type="button"
                             onClick={() => {
                               setSheetEntry(entry)
                               setIsSheetOpen(true)
                             }}
-                            className="rounded-lg p-1.5 text-[var(--text-secondary)] hover:bg-[var(--surface)]"
+                            className="rounded-lg p-1.5 text-muted-foreground hover:bg-background"
                           >
                             <Pencil className="h-4 w-4" />
                           </button>
@@ -199,7 +222,7 @@ export const SchedulePage = () => {
                                 void deleteEntry.mutateAsync(entry.id)
                               }
                             }}
-                            className="rounded-lg p-1.5 text-[var(--text-secondary)] hover:bg-[var(--surface)]"
+                            className="rounded-lg p-1.5 text-muted-foreground hover:bg-background"
                           >
                             <Trash2 className="h-4 w-4" />
                           </button>
@@ -213,7 +236,12 @@ export const SchedulePage = () => {
           ))
         )}
       </div>
-      <Sheet open={isSheetOpen} title={sheetEntry?.id ? 'Редактировать запись' : 'Новая запись'} onClose={() => setIsSheetOpen(false)}>
+      <Sheet open={isSheetOpen} onOpenChange={(open) => { if (!open) setIsSheetOpen(false) }}>
+        <SheetContent className="overflow-y-auto sm:max-w-md">
+          <SheetHeader>
+            <SheetTitle>{sheetEntry?.id ? 'Редактировать запись' : 'Новая запись'}</SheetTitle>
+          </SheetHeader>
+          <div className="px-4 pb-4">
         <ScheduleEntryForm
           entry={sheetEntry}
           tasks={tasks}
@@ -235,6 +263,8 @@ export const SchedulePage = () => {
               : null
           }
         />
+          </div>
+        </SheetContent>
       </Sheet>
     </div>
   )
@@ -252,8 +282,8 @@ const ScheduleEntryForm = ({
   onDelete: (() => Promise<void>) | null
 }) => {
   const {
-    register,
     handleSubmit,
+    control,
     formState: { errors, isSubmitting },
   } = useForm<ScheduleEntryFormValues>({
     resolver: zodResolver(scheduleEntryFormSchema),
@@ -261,13 +291,15 @@ const ScheduleEntryForm = ({
       ? {
           entryDate: entry.entryDate || format(new Date(), 'yyyy-MM-dd'),
           content: entry.content ?? '',
-          taskId: entry.taskId ?? '',
+          taskId: entry.taskId ?? 'none',
+          status: entry.status ?? 'not_started',
           sortOrder: entry.sortOrder,
         }
       : {
           entryDate: format(new Date(), 'yyyy-MM-dd'),
           content: '',
-          taskId: '',
+          taskId: 'none',
+          status: 'not_started',
           sortOrder: 0,
         },
   })
@@ -279,26 +311,59 @@ const ScheduleEntryForm = ({
         onSubmit(
           scheduleEntryPayloadSchema.parse({
             ...values,
-            taskId: values.taskId || null,
+            taskId: !values.taskId || values.taskId === 'none' ? null : values.taskId,
           }),
         ),
       )}
     >
       <Field label="День" error={errors.entryDate?.message}>
-        <input type="date" className={InputClassName} {...register('entryDate')} />
+        <Controller
+          control={control}
+          name="entryDate"
+          render={({ field }) => <DatePicker value={field.value} onChange={field.onChange} placeholder="Выберите день" />}
+        />
       </Field>
       <Field label="Текст" error={errors.content?.message}>
-        <textarea className={TextareaClassName} placeholder="Что нужно сделать" {...register('content')} />
+        <Controller
+          control={control}
+          name="content"
+          render={({ field }) => (
+            <RichTextEditor value={field.value ?? ''} onChange={field.onChange} placeholder="Что нужно сделать" />
+          )}
+        />
+      </Field>
+      <Field label="Статус" error={errors.status?.message}>
+        <Controller
+          control={control}
+          name="status"
+          render={({ field }) => (
+            <Select
+              value={field.value}
+              onChange={field.onChange}
+              options={scheduleStatusOptions}
+            />
+          )}
+        />
       </Field>
       <Field label="Связанная задача" error={errors.taskId?.message}>
-        <select className={InputClassName} {...register('taskId')}>
-          <option value="">Без задачи</option>
-          {tasks.map((task) => (
-            <option key={task.id} value={task.id}>
-              {task.title} — {formatDateLabel(task.startAt)}
-            </option>
-          ))}
-        </select>
+        <Controller
+          control={control}
+          name="taskId"
+          render={({ field }) => (
+            <Select
+              value={field.value ?? ''}
+              onChange={field.onChange}
+              placeholder="Без задачи"
+              options={[
+                { value: 'none', label: 'Без задачи' },
+                ...tasks.map((task) => ({
+                  value: task.id,
+                  label: `${task.title} — ${formatDateTimeLabel(task.startAt)}`,
+                })),
+              ]}
+            />
+          )}
+        />
       </Field>
       <div className="flex items-center justify-between pt-2">
         <div>

@@ -27,7 +27,7 @@ import {
   type ScheduleEntryUpdate,
   type TaskPayload,
   type TaskUpdate,
-} from '@laiza/shared'
+} from '@luiza/shared'
 import { createClient } from '@supabase/supabase-js'
 import { z } from 'zod'
 
@@ -59,7 +59,7 @@ type DbProject = {
   user_id: string
   name: string
   description: string | null
-  payment_type: 'hourly' | 'fixed'
+  payment_type: 'hourly' | 'fixed' | 'none'
   hourly_rate: number | null
   fixed_amount: number | null
   color: string
@@ -88,6 +88,7 @@ type DbScheduleEntry = {
   entry_date: string
   content: string
   task_id: string | null
+  status: 'not_started' | 'in_progress' | 'done'
   sort_order: number
   created_at: string
   updated_at: string
@@ -121,7 +122,14 @@ const app = express()
 app.use(helmet())
 app.use(
   cors({
-    origin: env.CORS_ORIGIN,
+    origin: (origin, callback) => {
+      if (!origin || origin === env.CORS_ORIGIN || /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin)) {
+        callback(null, true)
+        return
+      }
+
+      callback(new Error('Not allowed by CORS'))
+    },
     credentials: true,
   }),
 )
@@ -131,7 +139,7 @@ const projectColumns =
   'id,user_id,name,description,payment_type,hourly_rate,fixed_amount,color,status,created_at,updated_at'
 const taskColumns =
   'id,user_id,project_id,title,description,start_at,end_at,payment_amount,status,created_at,updated_at'
-const scheduleColumns = 'id,user_id,entry_date,content,task_id,sort_order,created_at,updated_at'
+const scheduleColumns = 'id,user_id,entry_date,content,task_id,status,sort_order,created_at,updated_at'
 const goalColumns = 'id,user_id,title,description,target_date,status,created_at,updated_at'
 const goalStepColumns = 'id,goal_id,title,start_at,end_at,status,sort_order,created_at,updated_at'
 
@@ -169,6 +177,7 @@ const mapScheduleEntry = (row: DbScheduleEntry) => ({
   entryDate: row.entry_date,
   content: row.content,
   taskId: row.task_id,
+  status: row.status,
   sortOrder: row.sort_order,
   createdAt: row.created_at,
   updatedAt: row.updated_at,
@@ -441,8 +450,8 @@ app.post(
         name: payload.name,
         description: payload.description ?? null,
         payment_type: payload.paymentType,
-        hourly_rate: payload.paymentType === 'hourly' ? payload.hourlyRate ?? null : null,
-        fixed_amount: payload.paymentType === 'fixed' ? payload.fixedAmount ?? null : null,
+        hourly_rate: payload.paymentType === 'hourly' ? (payload.hourlyRate ?? null) : null,
+        fixed_amount: payload.paymentType === 'fixed' ? (payload.fixedAmount ?? null) : null,
         color: payload.color,
         status: payload.status,
       })
@@ -485,6 +494,10 @@ app.patch(
     if (payload.status !== undefined) update.status = payload.status
     if (payload.paymentType === 'hourly') update.fixed_amount = null
     if (payload.paymentType === 'fixed') update.hourly_rate = null
+    if (payload.paymentType === 'none') {
+      update.hourly_rate = null
+      update.fixed_amount = null
+    }
 
     const { data, error } = await supabase
       .from('projects')
@@ -678,6 +691,7 @@ app.post(
         entry_date: payload.entryDate,
         content: payload.content,
         task_id: payload.taskId ?? null,
+        status: payload.status,
         sort_order: sortOrder,
       })
       .select(scheduleColumns)
@@ -705,6 +719,7 @@ app.patch(
     if (payload.entryDate !== undefined) update.entry_date = payload.entryDate
     if (payload.content !== undefined) update.content = payload.content
     if (payload.taskId !== undefined) update.task_id = payload.taskId
+    if (payload.status !== undefined) update.status = payload.status
     if (payload.sortOrder !== undefined) update.sort_order = payload.sortOrder
 
     const { data, error } = await supabase

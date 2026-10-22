@@ -1,33 +1,51 @@
 import { zodResolver } from '@hookform/resolvers/zod'
-import { projectPayloadSchema, type Project, type ProjectPayload } from '@laiza/shared'
+import { projectPayloadSchema, plainTextFromHtml, type Project, type ProjectPayload } from '@luiza/shared'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Pencil, Plus, Trash2 } from 'lucide-react'
-import type { CSSProperties } from 'react'
 import { useState } from 'react'
-import { useForm, useWatch } from 'react-hook-form'
+import { Controller, useForm, useWatch } from 'react-hook-form'
 import { z } from 'zod'
+import { Select } from '../components/form-controls'
+import { RichTextEditor } from '../components/rich-text-editor'
 import {
   Button,
   EmptyState,
   Field,
-  InputClassName,
+  Input,
   LoadingBlock,
   PageHeader,
   ProjectDot,
   SectionGroup,
   Sheet,
+  SheetContent,
+  SheetHeader,
+  SheetTitle,
   StatusBadge,
-  TextareaClassName,
 } from '../components/ui'
 import { api } from '../lib/api'
+import { formatProjectPayment, paymentTypeLabel, projectStatusLabel } from '../lib/labels'
+import { cn } from '../lib/utils'
 
 const palette = ['#A7F3D0', '#F9A8D4', '#FDBA74', '#C4B5FD', '#93C5FD', '#FDE68A']
+
+const paymentTypeOptions = [
+  { value: 'fixed', label: paymentTypeLabel.fixed },
+  { value: 'hourly', label: paymentTypeLabel.hourly },
+  { value: 'none', label: paymentTypeLabel.none },
+]
+
+const projectStatusOptions = [
+  { value: 'active', label: projectStatusLabel.active },
+  { value: 'paused', label: projectStatusLabel.paused },
+  { value: 'completed', label: projectStatusLabel.completed },
+  { value: 'archived', label: projectStatusLabel.archived },
+]
 
 const projectFormSchema = z
   .object({
     name: z.string().trim().min(1),
-    description: z.string().trim(),
-    paymentType: z.enum(['hourly', 'fixed']),
+    description: z.string().max(32000),
+    paymentType: z.enum(['hourly', 'fixed', 'none']),
     hourlyRate: z.number().nullable(),
     fixedAmount: z.number().nullable(),
     color: z.string().regex(/^#([0-9A-Fa-f]{6})$/),
@@ -93,7 +111,7 @@ const ProjectForm = ({
         onSubmit(
           projectPayloadSchema.parse({
             ...values,
-            description: values.description || null,
+            description: values.description && plainTextFromHtml(values.description) ? values.description : null,
             hourlyRate: values.paymentType === 'hourly' ? values.hourlyRate : null,
             fixedAmount: values.paymentType === 'fixed' ? values.fixedAmount : null,
           }),
@@ -101,48 +119,52 @@ const ProjectForm = ({
       )}
     >
       <Field label="Название" error={errors.name?.message}>
-        <input className={InputClassName} placeholder="Новый проект" {...register('name')} />
+        <Input placeholder="Новый проект" {...register('name')} />
       </Field>
       <Field label="Описание" error={errors.description?.message}>
-        <textarea className={TextareaClassName} placeholder="Коротко о проекте" {...register('description')} />
+        <Controller
+          control={control}
+          name="description"
+          render={({ field }) => (
+            <RichTextEditor value={field.value ?? ''} onChange={field.onChange} placeholder="Коротко о проекте" />
+          )}
+        />
       </Field>
       <div className="grid grid-cols-2 gap-3">
         <Field label="Тип оплаты" error={errors.paymentType?.message}>
-          <select className={InputClassName} {...register('paymentType')}>
-            <option value="fixed">Фикс</option>
-            <option value="hourly">Почасовая</option>
-          </select>
+          <Controller
+            control={control}
+            name="paymentType"
+            render={({ field }) => <Select value={field.value} onChange={field.onChange} options={paymentTypeOptions} />}
+          />
         </Field>
         <Field label="Статус" error={errors.status?.message}>
-          <select className={InputClassName} {...register('status')}>
-            <option value="active">Active</option>
-            <option value="paused">Paused</option>
-            <option value="completed">Completed</option>
-            <option value="archived">Archived</option>
-          </select>
+          <Controller
+            control={control}
+            name="status"
+            render={({ field }) => <Select value={field.value} onChange={field.onChange} options={projectStatusOptions} />}
+          />
         </Field>
       </div>
       {paymentType === 'hourly' ? (
         <Field label="Ставка в час" error={errors.hourlyRate?.message}>
-          <input
+          <Input
             type="number"
             min="0"
             step="0.01"
-            className={InputClassName}
             {...register('hourlyRate', { setValueAs: (value) => (value === '' ? null : Number(value)) })}
           />
         </Field>
-      ) : (
+      ) : paymentType === 'fixed' ? (
         <Field label="Стоимость проекта" error={errors.fixedAmount?.message}>
-          <input
+          <Input
             type="number"
             min="0"
             step="0.01"
-            className={InputClassName}
             {...register('fixedAmount', { setValueAs: (value) => (value === '' ? null : Number(value)) })}
           />
         </Field>
-      )}
+      ) : null}
       <Field label="Цвет проекта" error={errors.color?.message}>
         <div className="flex flex-wrap gap-2">
           {palette.map((color) => (
@@ -150,15 +172,12 @@ const ProjectForm = ({
               key={color}
               type="button"
               onClick={() => setValue('color', color, { shouldValidate: true })}
-              className="flex h-9 w-9 items-center justify-center rounded-xl border border-[var(--line)]"
+              className={cn(
+                'flex size-7 items-center justify-center rounded-md border',
+                selectedColor === color ? 'border-ring' : 'border-border',
+              )}
             >
-              <span
-                className="h-5 w-5 rounded-lg ring-2 ring-offset-2"
-                style={{
-                  backgroundColor: color,
-                  ringColor: selectedColor === color ? color : 'transparent',
-                } as CSSProperties}
-              />
+              <span className="h-5 w-5 rounded-lg" style={{ backgroundColor: color }} />
             </button>
           ))}
         </div>
@@ -229,7 +248,7 @@ export const ProjectsPage = () => {
   const projects = projectsQuery.data?.items ?? []
 
   return (
-    <div className="min-h-screen bg-[var(--surface)]">
+    <div className="min-h-full bg-background">
       <PageHeader
         title="Все проекты"
         actions={
@@ -244,29 +263,25 @@ export const ProjectsPage = () => {
           </Button>
         }
       />
-      <div className="px-8 py-6">
+      <div className="px-5 py-4">
         {projectsQuery.isLoading ? (
           <LoadingBlock />
         ) : projects.length === 0 ? (
           <EmptyState title="Проектов пока нет" description="Создайте первый проект, чтобы привязывать к нему задачи и оплату." />
         ) : (
           <SectionGroup title="Список проектов">
-            <div className="divide-y divide-[var(--line)]">
+            <div className="divide-y divide-border">
               {projects.map((project) => (
-                <div key={project.id} className="grid h-11 grid-cols-[minmax(240px,1.5fr)_1fr_1fr_1fr_auto] items-center gap-4 px-5 text-[13px]">
+                <div key={project.id} className="grid h-9 grid-cols-[minmax(200px,1.5fr)_1fr_1fr_1fr_auto] items-center gap-3 px-3 text-xs">
                   <div className="flex items-center gap-2">
                     <ProjectDot color={project.color} />
                     <span className="truncate">{project.name}</span>
                   </div>
-                  <div className="text-[var(--text-secondary)]">
-                    {project.paymentType === 'hourly'
-                      ? `${project.hourlyRate?.toLocaleString('ru-RU') ?? 0} ₽/ч`
-                      : `${project.fixedAmount?.toLocaleString('ru-RU') ?? 0} ₽`}
-                  </div>
-                  <div className="truncate text-[var(--text-secondary)]">{project.description || '—'}</div>
+                  <div className="text-muted-foreground">{formatProjectPayment(project)}</div>
+                  <div className="truncate text-muted-foreground">{project.description ? plainTextFromHtml(project.description) : '—'}</div>
                   <div>
                     <StatusBadge
-                      label={project.status}
+                      label={projectStatusLabel[project.status]}
                       tone={project.status === 'active' ? 'green' : project.status === 'paused' ? 'yellow' : 'gray'}
                     />
                   </div>
@@ -277,7 +292,7 @@ export const ProjectsPage = () => {
                         setSheetProject(project)
                         setIsSheetOpen(true)
                       }}
-                      className="rounded-lg p-1.5 text-[var(--text-secondary)] hover:bg-[var(--surface)]"
+                      className="rounded-lg p-1.5 text-muted-foreground hover:bg-background"
                     >
                       <Pencil className="h-4 w-4" />
                     </button>
@@ -288,7 +303,7 @@ export const ProjectsPage = () => {
                           void deleteProject.mutateAsync(project.id)
                         }
                       }}
-                      className="rounded-lg p-1.5 text-[var(--text-secondary)] hover:bg-[var(--surface)]"
+                      className="rounded-lg p-1.5 text-muted-foreground hover:bg-background"
                     >
                       <Trash2 className="h-4 w-4" />
                     </button>
@@ -299,7 +314,12 @@ export const ProjectsPage = () => {
           </SectionGroup>
         )}
       </div>
-      <Sheet open={isSheetOpen} title={sheetProject ? 'Редактировать проект' : 'Новый проект'} onClose={() => setIsSheetOpen(false)}>
+      <Sheet open={isSheetOpen} onOpenChange={(open) => { if (!open) setIsSheetOpen(false) }}>
+        <SheetContent className="overflow-y-auto">
+          <SheetHeader>
+            <SheetTitle>{sheetProject ? 'Редактировать проект' : 'Новый проект'}</SheetTitle>
+          </SheetHeader>
+          <div className="px-4 pb-4">
         <ProjectForm
           project={sheetProject}
           onSubmit={async (values) => {
@@ -320,6 +340,8 @@ export const ProjectsPage = () => {
               : null
           }
         />
+          </div>
+        </SheetContent>
       </Sheet>
     </div>
   )

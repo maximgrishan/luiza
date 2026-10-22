@@ -1,29 +1,40 @@
 import { zodResolver } from '@hookform/resolvers/zod'
-import { goalPayloadSchema, goalStepPayloadSchema, type Goal, type GoalPayload, type GoalStep, type GoalStepPayload } from '@laiza/shared'
+import { goalPayloadSchema, goalStepPayloadSchema, plainTextFromHtml, type Goal, type GoalPayload, type GoalStep, type GoalStepPayload } from '@luiza/shared'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ChevronRight, Pencil, Plus, Trash2 } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
-import { useForm } from 'react-hook-form'
+import { Controller, useForm } from 'react-hook-form'
 import { useNavigate, useParams } from 'react-router-dom'
 import { z } from 'zod'
+import { DatePicker, DateTimePicker, Select } from '../components/form-controls'
+import { RichTextContent, RichTextEditor } from '../components/rich-text-editor'
 import {
   Button,
   EmptyState,
   Field,
-  InputClassName,
+  Input,
   LoadingBlock,
   PageHeader,
   SectionGroup,
   Sheet,
+  SheetContent,
+  SheetHeader,
+  SheetTitle,
   StatusBadge,
-  TextareaClassName,
 } from '../components/ui'
 import { api } from '../lib/api'
-import { compareNullableDates, formatDateLabel, formatDateTimeInput, toIsoDateTime } from '../lib/utils'
+import { goalStatusLabel } from '../lib/labels'
+import { compareNullableDates, formatDateLabel, formatDateTimeLabel, toIsoDateTime } from '../lib/utils'
+
+const goalStatusOptions = [
+  { value: 'not_started', label: goalStatusLabel.not_started },
+  { value: 'in_progress', label: goalStatusLabel.in_progress },
+  { value: 'completed', label: goalStatusLabel.completed },
+]
 
 const goalFormSchema = z.object({
   title: z.string().trim().min(1),
-  description: z.string().trim(),
+  description: z.string().max(32000),
   targetDate: z.string().optional(),
   status: z.enum(['not_started', 'in_progress', 'completed']),
 })
@@ -57,6 +68,7 @@ const GoalForm = ({
   const {
     register,
     handleSubmit,
+    control,
     formState: { errors, isSubmitting },
   } = useForm<GoalFormValues>({
     resolver: zodResolver(goalFormSchema),
@@ -82,28 +94,38 @@ const GoalForm = ({
         onSubmit(
           goalPayloadSchema.parse({
             ...values,
-            description: values.description || null,
+            description: values.description && plainTextFromHtml(values.description) ? values.description : null,
             targetDate: values.targetDate || null,
           }),
         ),
       )}
     >
       <Field label="Название" error={errors.title?.message}>
-        <input className={InputClassName} placeholder="Новая цель" {...register('title')} />
+        <Input placeholder="Новая цель" {...register('title')} />
       </Field>
       <Field label="Описание" error={errors.description?.message}>
-        <textarea className={TextareaClassName} placeholder="Что значит достижение этой цели" {...register('description')} />
+        <Controller
+          control={control}
+          name="description"
+          render={({ field }) => (
+            <RichTextEditor value={field.value ?? ''} onChange={field.onChange} placeholder="Что значит достижение этой цели" />
+          )}
+        />
       </Field>
       <div className="grid grid-cols-2 gap-3">
         <Field label="Целевая дата" error={errors.targetDate?.message}>
-          <input type="date" className={InputClassName} {...register('targetDate')} />
+          <Controller
+            control={control}
+            name="targetDate"
+            render={({ field }) => <DatePicker value={field.value} onChange={field.onChange} placeholder="Выберите дату" />}
+          />
         </Field>
         <Field label="Статус" error={errors.status?.message}>
-          <select className={InputClassName} {...register('status')}>
-            <option value="not_started">Not started</option>
-            <option value="in_progress">In progress</option>
-            <option value="completed">Completed</option>
-          </select>
+          <Controller
+            control={control}
+            name="status"
+            render={({ field }) => <Select value={field.value} onChange={field.onChange} options={goalStatusOptions} />}
+          />
         </Field>
       </div>
       <div className="flex items-center justify-between pt-2">
@@ -140,14 +162,15 @@ const GoalStepForm = ({
   const {
     register,
     handleSubmit,
+    control,
     formState: { errors, isSubmitting },
   } = useForm<GoalStepFormValues>({
     resolver: zodResolver(goalStepFormSchema),
     defaultValues: step
       ? {
           title: step.title,
-          startAt: formatDateTimeInput(step.startAt),
-          endAt: formatDateTimeInput(step.endAt),
+          startAt: step.startAt ?? '',
+          endAt: step.endAt ?? '',
           status: step.status,
           sortOrder: step.sortOrder,
         }
@@ -174,22 +197,30 @@ const GoalStepForm = ({
       )}
     >
       <Field label="Название шага" error={errors.title?.message}>
-        <input className={InputClassName} placeholder="Новый шаг" {...register('title')} />
+        <Input placeholder="Новый шаг" {...register('title')} />
       </Field>
       <div className="grid grid-cols-2 gap-3">
         <Field label="Начало" error={errors.startAt?.message}>
-          <input type="datetime-local" className={InputClassName} {...register('startAt')} />
+          <Controller
+            control={control}
+            name="startAt"
+            render={({ field }) => <DateTimePicker value={field.value} onChange={field.onChange} placeholder="Дата начала" />}
+          />
         </Field>
         <Field label="Конец" error={errors.endAt?.message}>
-          <input type="datetime-local" className={InputClassName} {...register('endAt')} />
+          <Controller
+            control={control}
+            name="endAt"
+            render={({ field }) => <DateTimePicker value={field.value} onChange={field.onChange} placeholder="Дата окончания" />}
+          />
         </Field>
       </div>
       <Field label="Статус" error={errors.status?.message}>
-        <select className={InputClassName} {...register('status')}>
-          <option value="not_started">Not started</option>
-          <option value="in_progress">In progress</option>
-          <option value="completed">Completed</option>
-        </select>
+        <Controller
+          control={control}
+          name="status"
+          render={({ field }) => <Select value={field.value} onChange={field.onChange} options={goalStatusOptions} />}
+        />
       </Field>
       <div className="flex items-center justify-between pt-2">
         <div>
@@ -314,7 +345,7 @@ export const GoalsPage = () => {
   }, [goalId, goals, navigate])
 
   return (
-    <div className="min-h-screen bg-[var(--surface)]">
+    <div className="flex min-h-full flex-col bg-background">
       <PageHeader
         title="Цели"
         actions={
@@ -329,32 +360,32 @@ export const GoalsPage = () => {
           </Button>
         }
       />
-      <div className="grid min-h-[calc(100vh-112px)] grid-cols-[320px_minmax(0,1fr)] gap-6 px-8 py-6">
+      <div className="grid flex-1 grid-cols-[260px_minmax(0,1fr)] gap-3 px-5 py-4">
         <SectionGroup title="Список целей">
           {goalsQuery.isLoading ? (
             <div className="p-5">
               <LoadingBlock />
             </div>
           ) : goals.length === 0 ? (
-            <div className="p-5">
+            <div className="p-3">
               <EmptyState title="Пока нет целей" description="Создайте цель и добавляйте к ней шаги как к мини-задачам." />
             </div>
           ) : (
-            <div className="divide-y divide-[var(--line)]">
+            <div className="divide-y divide-border">
               {goals.map((goal) => (
                 <button
                   key={goal.id}
                   type="button"
                   onClick={() => navigate(`/goals/${goal.id}`)}
-                  className="flex w-full items-center justify-between px-5 py-4 text-left hover:bg-[var(--surface)]"
+                  className="flex w-full items-center justify-between px-5 py-4 text-left hover:bg-background"
                 >
                   <div className="min-w-0">
                     <div className="truncate text-[14px] font-medium">{goal.title}</div>
-                    <div className="mt-1 text-[12px] text-[var(--text-secondary)]">
+                    <div className="mt-1 text-[12px] text-muted-foreground">
                       {goal.targetDate ? `До ${formatDateLabel(goal.targetDate, 'd MMM yyyy')}` : 'Без срока'}
                     </div>
                   </div>
-                  <ChevronRight className="h-4 w-4 text-[var(--text-muted)]" />
+                  <ChevronRight className="h-4 w-4 text-muted-foreground" />
                 </button>
               ))}
             </div>
@@ -369,7 +400,7 @@ export const GoalsPage = () => {
               action={
                 <div className="flex items-center gap-2">
                   <StatusBadge
-                    label={selectedGoal.status}
+                    label={goalStatusLabel[selectedGoal.status]}
                     tone={selectedGoal.status === 'completed' ? 'green' : selectedGoal.status === 'in_progress' ? 'blue' : 'gray'}
                   />
                   <button
@@ -378,7 +409,7 @@ export const GoalsPage = () => {
                       setGoalSheet(selectedGoal)
                       setIsGoalSheetOpen(true)
                     }}
-                    className="rounded-lg p-1.5 text-[var(--text-secondary)] hover:bg-[var(--surface)]"
+                    className="rounded-lg p-1.5 text-muted-foreground hover:bg-background"
                   >
                     <Pencil className="h-4 w-4" />
                   </button>
@@ -386,8 +417,12 @@ export const GoalsPage = () => {
               }
             >
               <div className="space-y-3 px-5 py-4">
-                <div className="text-[13px] text-[var(--text-secondary)]">{selectedGoal.description || 'Описание не заполнено'}</div>
-                <div className="text-[12px] text-[var(--text-muted)]">
+                {selectedGoal.description && plainTextFromHtml(selectedGoal.description) ? (
+                  <RichTextContent html={selectedGoal.description} className="text-[13px] text-muted-foreground" />
+                ) : (
+                  <div className="text-[13px] text-muted-foreground">Описание не заполнено</div>
+                )}
+                <div className="text-[12px] text-muted-foreground">
                   {selectedGoal.targetDate ? `Целевая дата: ${formatDateLabel(selectedGoal.targetDate, 'd MMM yyyy')}` : 'Целевая дата не указана'}
                 </div>
               </div>
@@ -401,7 +436,7 @@ export const GoalsPage = () => {
                     setStepSheet(null)
                     setIsStepSheetOpen(true)
                   }}
-                  className="text-[12px] font-medium text-[var(--accent)]"
+                  className="text-xs font-medium text-primary"
                 >
                   + Новый шаг
                 </button>
@@ -416,16 +451,16 @@ export const GoalsPage = () => {
                   <EmptyState title="Шагов пока нет" description="Добавьте первый шаг, чтобы декомпозировать цель." />
                 </div>
               ) : (
-                <div className="divide-y divide-[var(--line)]">
+                <div className="divide-y divide-border">
                   {steps.map((step) => (
                     <div key={step.id} className="grid h-12 grid-cols-[minmax(240px,1.7fr)_1fr_1fr_auto] items-center gap-4 px-5 text-[13px]">
-                      <div className={step.status === 'completed' ? 'text-[var(--text-muted)] line-through' : ''}>{step.title}</div>
-                      <div className="text-[var(--text-secondary)]">
-                        {step.startAt ? `${formatDateLabel(step.startAt)} — ${formatDateLabel(step.endAt)}` : 'Без срока'}
+                      <div className={step.status === 'completed' ? 'text-muted-foreground line-through' : ''}>{step.title}</div>
+                      <div className="text-muted-foreground">
+                        {step.startAt ? `${formatDateTimeLabel(step.startAt)} — ${formatDateTimeLabel(step.endAt)}` : 'Без срока'}
                       </div>
                       <div>
                         <StatusBadge
-                          label={step.status}
+                          label={goalStatusLabel[step.status]}
                           tone={step.status === 'completed' ? 'green' : step.status === 'in_progress' ? 'blue' : 'gray'}
                         />
                       </div>
@@ -436,7 +471,7 @@ export const GoalsPage = () => {
                             setStepSheet(step)
                             setIsStepSheetOpen(true)
                           }}
-                          className="rounded-lg p-1.5 text-[var(--text-secondary)] hover:bg-[var(--surface)]"
+                          className="rounded-lg p-1.5 text-muted-foreground hover:bg-background"
                         >
                           <Pencil className="h-4 w-4" />
                         </button>
@@ -447,7 +482,7 @@ export const GoalsPage = () => {
                               void deleteStep.mutateAsync(step.id)
                             }
                           }}
-                          className="rounded-lg p-1.5 text-[var(--text-secondary)] hover:bg-[var(--surface)]"
+                          className="rounded-lg p-1.5 text-muted-foreground hover:bg-background"
                         >
                           <Trash2 className="h-4 w-4" />
                         </button>
@@ -460,7 +495,12 @@ export const GoalsPage = () => {
           </div>
         )}
       </div>
-      <Sheet open={isGoalSheetOpen} title={goalSheet ? 'Редактировать цель' : 'Новая цель'} onClose={() => setIsGoalSheetOpen(false)}>
+      <Sheet open={isGoalSheetOpen} onOpenChange={(open) => { if (!open) setIsGoalSheetOpen(false) }}>
+        <SheetContent className="overflow-y-auto sm:max-w-md">
+          <SheetHeader>
+            <SheetTitle>{goalSheet ? 'Редактировать цель' : 'Новая цель'}</SheetTitle>
+          </SheetHeader>
+          <div className="px-4 pb-4">
         <GoalForm
           goal={goalSheet}
           onSubmit={async (values) => {
@@ -481,8 +521,15 @@ export const GoalsPage = () => {
               : null
           }
         />
+          </div>
+        </SheetContent>
       </Sheet>
-      <Sheet open={isStepSheetOpen} title={stepSheet ? 'Редактировать шаг' : 'Новый шаг'} onClose={() => setIsStepSheetOpen(false)}>
+      <Sheet open={isStepSheetOpen} onOpenChange={(open) => { if (!open) setIsStepSheetOpen(false) }}>
+        <SheetContent className="overflow-y-auto sm:max-w-md">
+          <SheetHeader>
+            <SheetTitle>{stepSheet ? 'Редактировать шаг' : 'Новый шаг'}</SheetTitle>
+          </SheetHeader>
+          <div className="px-4 pb-4">
         <GoalStepForm
           step={stepSheet}
           onSubmit={async (values) => {
@@ -503,6 +550,8 @@ export const GoalsPage = () => {
               : null
           }
         />
+          </div>
+        </SheetContent>
       </Sheet>
     </div>
   )

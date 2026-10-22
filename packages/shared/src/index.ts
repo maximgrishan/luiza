@@ -1,9 +1,15 @@
 import { z } from 'zod'
 
-export const paymentTypeSchema = z.enum(['hourly', 'fixed'])
+export const plainTextFromHtml = (value: string) => value.replace(/<[^>]*>/g, '').replace(/&nbsp;/g, ' ').trim()
+
+const richTextSchema = z.string().max(32000)
+const requiredRichTextSchema = richTextSchema.refine((value) => plainTextFromHtml(value).length > 0, 'Content is required')
+
+export const paymentTypeSchema = z.enum(['hourly', 'fixed', 'none'])
 export const projectStatusSchema = z.enum(['active', 'paused', 'completed', 'archived'])
 export const taskStatusSchema = z.enum(['todo', 'in_progress', 'done', 'cancelled'])
 export const goalStatusSchema = z.enum(['not_started', 'in_progress', 'completed'])
+export const scheduleStatusSchema = z.enum(['not_started', 'in_progress', 'done'])
 
 export const idSchema = z.uuid()
 export const dateSchema = z.iso.date()
@@ -36,7 +42,7 @@ export const projectSchema = z.object({
 
 const projectPayloadBaseSchema = z.object({
   name: z.string().trim().min(1).max(120),
-  description: z.string().trim().max(2000).optional().nullable(),
+  description: richTextSchema.optional().nullable(),
   paymentType: paymentTypeSchema,
   hourlyRate: optionalMoneySchema.optional(),
   fixedAmount: optionalMoneySchema.optional(),
@@ -45,14 +51,14 @@ const projectPayloadBaseSchema = z.object({
 })
 
 const refineProjectPayment = (
-  value: { paymentType?: 'hourly' | 'fixed'; hourlyRate?: number | null; fixedAmount?: number | null },
+  value: { paymentType?: 'hourly' | 'fixed' | 'none'; hourlyRate?: number | null; fixedAmount?: number | null },
   ctx: z.RefinementCtx,
 ) => {
   if (value.paymentType === 'hourly' && value.hourlyRate == null) {
     ctx.addIssue({
       code: z.ZodIssueCode.custom,
       path: ['hourlyRate'],
-      message: 'Hourly rate is required for hourly projects',
+      message: 'Укажите ставку в час',
     })
   }
 
@@ -60,7 +66,7 @@ const refineProjectPayment = (
     ctx.addIssue({
       code: z.ZodIssueCode.custom,
       path: ['fixedAmount'],
-      message: 'Fixed amount is required for fixed projects',
+      message: 'Укажите стоимость проекта',
     })
   }
 }
@@ -89,7 +95,7 @@ export const taskSchema = z.object({
 const taskPayloadBaseSchema = z.object({
   projectId: idSchema,
   title: z.string().trim().min(1).max(160),
-  description: z.string().trim().max(4000).optional().nullable(),
+  description: z.string().max(32000).optional().nullable(),
   startAt: dateTimeSchema,
   endAt: dateTimeSchema,
   paymentAmount: moneySchema,
@@ -131,8 +137,9 @@ export const scheduleEntrySchema = z.object({
   id: idSchema,
   userId: idSchema,
   entryDate: dateSchema,
-  content: z.string().trim().min(1).max(4000),
+  content: requiredRichTextSchema,
   taskId: idSchema.nullable(),
+  status: scheduleStatusSchema,
   sortOrder: z.number().int(),
   createdAt: dateTimeSchema,
   updatedAt: dateTimeSchema,
@@ -140,8 +147,9 @@ export const scheduleEntrySchema = z.object({
 
 export const scheduleEntryPayloadSchema = z.object({
   entryDate: dateSchema,
-  content: z.string().trim().min(1).max(4000),
+  content: requiredRichTextSchema,
   taskId: idSchema.nullable().optional(),
+  status: scheduleStatusSchema.default('not_started'),
   sortOrder: z.number().int().optional(),
 })
 
@@ -168,7 +176,7 @@ export const goalSchema = z.object({
 
 export const goalPayloadSchema = z.object({
   title: z.string().trim().min(1).max(160),
-  description: z.string().trim().max(4000).optional().nullable(),
+  description: richTextSchema.optional().nullable(),
   targetDate: dateSchema.optional().nullable(),
   status: goalStatusSchema.default('not_started'),
 })
@@ -240,6 +248,7 @@ export type ScheduleEntryUpdate = z.infer<typeof scheduleEntryUpdateSchema>
 export type ScheduleFilter = z.infer<typeof scheduleFilterSchema>
 export type Goal = z.infer<typeof goalSchema>
 export type GoalStatus = z.infer<typeof goalStatusSchema>
+export type ScheduleStatus = z.infer<typeof scheduleStatusSchema>
 export type GoalPayload = z.infer<typeof goalPayloadSchema>
 export type GoalUpdate = z.infer<typeof goalUpdateSchema>
 export type GoalStep = z.infer<typeof goalStepSchema>

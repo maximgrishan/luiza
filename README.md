@@ -1,4 +1,4 @@
-# Laiza
+# Luiza
 
 Личная админ-панель планировщика на `React + Node.js + Supabase`.
 
@@ -22,7 +22,7 @@
 
 Новый проект уже создан и привязан:
 
-- Project name: `laiza`
+- Project name: `luiza`
 - Project ref: `tgunkjvwmedbonkiduek`
 - Dashboard: `https://supabase.com/dashboard/project/tgunkjvwmedbonkiduek`
 
