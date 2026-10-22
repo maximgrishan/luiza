@@ -1,5 +1,5 @@
 {
-  "name": "@laiza/api",
+  "name": "@luiza/api",
   "version": "0.0.0",
   "private": true,
   "type": "module",
@@ -10,7 +10,7 @@
     "check": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
-    "@laiza/shared": "workspace:*",
+    "@luiza/shared": "workspace:*",
     "@supabase/supabase-js": "^2.57.4",
     "cors": "^2.8.5",
     "dotenv": "^17.2.3",

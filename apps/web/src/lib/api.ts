@@ -14,7 +14,7 @@ import type {
   Task,
   TaskPayload,
   TaskUpdate,
-} from '@laiza/shared'
+} from '@luiza/shared'
 import { supabase } from './supabase'
 
 const apiUrl = import.meta.env.VITE_API_URL
@@ -30,9 +30,8 @@ type RequestOptions = {
   body?: unknown
 }
 
-const request = async <T>(path: string, options: RequestOptions = {}) => {
-  const { data } = await supabase.auth.getSession()
-  const accessToken = data.session?.access_token
+const request = async <T>(path: string, options: RequestOptions = {}, allowRefresh = true): Promise<T> => {
+  const accessToken = await getAccessToken()
 
   const response = await fetch(`${apiUrl}${path}`, {
     method: options.method ?? 'GET',
@@ -43,6 +42,15 @@ const request = async <T>(path: string, options: RequestOptions = {}) => {
     body: options.body ? JSON.stringify(options.body) : undefined,
   })
 
+  if (response.status === 401 && allowRefresh) {
+    const { data } = await supabase.auth.refreshSession()
+    if (data.session) {
+      return request<T>(path, options, false)
+    }
+
+    await supabase.auth.signOut()
+  }
+
   if (response.status === 204) {
     return undefined as T
   }
@@ -50,10 +58,28 @@ const request = async <T>(path: string, options: RequestOptions = {}) => {
   const payload = (await response.json()) as T & { error?: string }
 
   if (!response.ok) {
-    throw new Error(payload.error ?? 'Request failed')
+    const error = new Error(payload.error ?? 'Request failed') as Error & { status?: number }
+    error.status = response.status
+    throw error
   }
 
   return payload
+}
+
+const getAccessToken = async () => {
+  const { data } = await supabase.auth.getSession()
+  const session = data.session
+  if (!session) {
+    return null
+  }
+
+  const expiresAt = (session.expires_at ?? 0) * 1000
+  if (expiresAt - Date.now() > 60_000) {
+    return session.access_token
+  }
+
+  const refreshed = await supabase.auth.refreshSession()
+  return refreshed.data.session?.access_token ?? null
 }
 
 export const api = {

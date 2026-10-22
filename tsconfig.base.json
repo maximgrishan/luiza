@@ -15,8 +15,8 @@
     "ignoreDeprecations": "6.0",
     "baseUrl": ".",
     "paths": {
-      "@laiza/shared": ["packages/shared/src/index.ts"],
-      "@laiza/shared/*": ["packages/shared/src/*"]
+      "@luiza/shared": ["packages/shared/src/index.ts"],
+      "@luiza/shared/*": ["packages/shared/src/*"]
     }
   }
 }

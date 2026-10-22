@@ -9,3 +9,4 @@ coverage
 supabase/.branches
 supabase/.temp
 apps/web/.vercel
+.back/

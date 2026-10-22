@@ -1,35 +1,45 @@
 import { zodResolver } from '@hookform/resolvers/zod'
-import type { Project, Task, TaskStatus } from '@laiza/shared'
-import { taskPayloadSchema } from '@laiza/shared'
+import type { Project, Task, TaskStatus } from '@luiza/shared'
+import { plainTextFromHtml, taskPayloadSchema } from '@luiza/shared'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { CheckCircle2, Circle, Pencil, Plus, Trash2 } from 'lucide-react'
-import { useState } from 'react'
-import { useForm } from 'react-hook-form'
+import { useMemo, useState } from 'react'
+import { Controller, useForm, useWatch } from 'react-hook-form'
 import { useSearchParams } from 'react-router-dom'
 import { z } from 'zod'
+import { DateTimePicker, Select } from '../components/form-controls'
+import { RichTextEditor } from '../components/rich-text-editor'
 import {
   Button,
   EmptyState,
   Field,
-  InputClassName,
+  Input,
   LoadingBlock,
   PageHeader,
   ProjectDot,
   SectionGroup,
   Sheet,
+  SheetContent,
+  SheetHeader,
+  SheetTitle,
   StatusBadge,
-  TableHeader,
   Tabs,
-  TextareaClassName,
+  TabsList,
+  TabsTrigger,
 } from '../components/ui'
 import { api } from '../lib/api'
-import { cn, formatDateLabel, formatDateTimeInput, getTaskGroupLabel, groupBy, toIsoDateTime } from '../lib/utils'
+import { taskStatusLabel } from '../lib/labels'
+import { cn, formatTaskDeadline, getTaskGroupLabel, groupBy, toIsoDateTime } from '../lib/utils'
+
+const taskTableColumnsWithPayment =
+  'grid-cols-[1.5rem_minmax(0,2fr)_minmax(120px,1fr)_minmax(100px,1fr)_minmax(72px,0.75fr)_minmax(96px,0.85fr)_auto]'
+const taskTableColumnsNoPayment = 'grid-cols-[1.5rem_minmax(0,2fr)_minmax(120px,1fr)_minmax(100px,1fr)_minmax(96px,0.85fr)_auto]'
 
 const taskFormSchema = z
   .object({
     projectId: z.string().uuid(),
     title: z.string().trim().min(1),
-    description: z.string().trim().optional(),
+    description: z.string().max(32000).optional(),
     startAt: z.string().min(1),
     endAt: z.string().min(1),
     paymentAmount: z.number().nonnegative(),
@@ -54,12 +64,10 @@ const taskStatusTone: Record<TaskStatus, 'gray' | 'blue' | 'green' | 'red'> = {
   cancelled: 'red',
 }
 
-const taskStatusLabel: Record<TaskStatus, string> = {
-  todo: 'To do',
-  in_progress: 'In progress',
-  done: 'Done',
-  cancelled: 'Cancelled',
-}
+const taskStatusOptions = (Object.keys(taskStatusLabel) as TaskStatus[]).map((status) => ({
+  value: status,
+  label: taskStatusLabel[status],
+}))
 
 const TaskForm = ({
   projects,
@@ -75,6 +83,7 @@ const TaskForm = ({
   const {
     register,
     handleSubmit,
+    control,
     formState: { errors, isSubmitting },
   } = useForm<TaskFormValues>({
     resolver: zodResolver(taskFormSchema),
@@ -83,8 +92,8 @@ const TaskForm = ({
           projectId: task.projectId,
           title: task.title,
           description: task.description ?? '',
-          startAt: formatDateTimeInput(task.startAt),
-          endAt: formatDateTimeInput(task.endAt),
+          startAt: task.startAt,
+          endAt: task.endAt,
           paymentAmount: task.paymentAmount,
           status: task.status,
         }
@@ -99,49 +108,87 @@ const TaskForm = ({
         },
   })
 
+  const projectId = useWatch({ control, name: 'projectId' })
+  const selectedProject = projects.find((project) => project.id === projectId)
+  const showPayment = selectedProject?.paymentType !== 'none'
+
+  const projectOptions = projects.map((project) => ({
+    value: project.id,
+    label: project.name,
+    icon: <ProjectDot color={project.color} />,
+  }))
+
   return (
     <form
-      className="space-y-4"
+      className="space-y-5"
       onSubmit={handleSubmit(async (values) => {
-        await onSubmit(values)
+        await onSubmit({
+          ...values,
+          paymentAmount: showPayment ? values.paymentAmount : 0,
+        })
       })}
     >
-      <Field label="Название" error={errors.title?.message}>
-        <input className={InputClassName} placeholder="Новая задача" {...register('title')} />
-      </Field>
-      <Field label="Описание" error={errors.description?.message}>
-        <textarea className={TextareaClassName} placeholder="Короткое описание" {...register('description')} />
-      </Field>
-      <div className="grid grid-cols-2 gap-3">
-        <Field label="Начало" error={errors.startAt?.message}>
-          <input type="datetime-local" className={InputClassName} {...register('startAt')} />
-        </Field>
-        <Field label="Конец" error={errors.endAt?.message}>
-          <input type="datetime-local" className={InputClassName} {...register('endAt')} />
-        </Field>
+      <div className="space-y-3">
+        <input
+          className="w-full border-0 bg-transparent px-0 text-base font-semibold tracking-tight outline-none placeholder:text-muted-foreground"
+          placeholder="Название задачи"
+          {...register('title')}
+        />
+        {errors.title?.message ? <p className="text-[12px] text-destructive">{errors.title.message}</p> : null}
+        <Controller
+          control={control}
+          name="description"
+          render={({ field }) => (
+            <RichTextEditor
+              value={field.value ?? ''}
+              onChange={field.onChange}
+              placeholder="Добавьте описание, список или заметки…"
+              autoFocus={false}
+            />
+          )}
+        />
+        {errors.description?.message ? <p className="text-[12px] text-destructive">{errors.description.message}</p> : null}
       </div>
-      <div className="grid grid-cols-2 gap-3">
-        <Field label="Проект" error={errors.projectId?.message}>
-          <select className={InputClassName} {...register('projectId')}>
-            {projects.map((project) => (
-              <option key={project.id} value={project.id}>
-                {project.name}
-              </option>
-            ))}
-          </select>
-        </Field>
-        <Field label="Статус" error={errors.status?.message}>
-          <select className={InputClassName} {...register('status')}>
-            <option value="todo">To do</option>
-            <option value="in_progress">In progress</option>
-            <option value="done">Done</option>
-            <option value="cancelled">Cancelled</option>
-          </select>
-        </Field>
+      <div className="space-y-2 rounded-lg border bg-muted/50 p-3">
+        <div className="text-[11px] font-medium uppercase tracking-[0.08em] text-muted-foreground">Свойства</div>
+        <div className="grid grid-cols-2 gap-3">
+          <Field label="Начало" error={errors.startAt?.message}>
+            <Controller
+              control={control}
+              name="startAt"
+              render={({ field }) => <DateTimePicker value={field.value} onChange={field.onChange} placeholder="Дата начала" />}
+            />
+          </Field>
+          <Field label="Конец" error={errors.endAt?.message}>
+            <Controller
+              control={control}
+              name="endAt"
+              render={({ field }) => <DateTimePicker value={field.value} onChange={field.onChange} placeholder="Дата окончания" />}
+            />
+          </Field>
+        </div>
+        <div className="grid grid-cols-2 gap-3">
+          <Field label="Проект" error={errors.projectId?.message}>
+            <Controller
+              control={control}
+              name="projectId"
+              render={({ field }) => <Select value={field.value} onChange={field.onChange} options={projectOptions} placeholder="Выберите проект" />}
+            />
+          </Field>
+          <Field label="Статус" error={errors.status?.message}>
+            <Controller
+              control={control}
+              name="status"
+              render={({ field }) => <Select value={field.value} onChange={field.onChange} options={taskStatusOptions} />}
+            />
+          </Field>
+        </div>
+        {showPayment ? (
+          <Field label="Оплата" error={errors.paymentAmount?.message}>
+            <Input type="number" min="0" step="0.01" {...register('paymentAmount', { valueAsNumber: true })} />
+          </Field>
+        ) : null}
       </div>
-      <Field label="Оплата" error={errors.paymentAmount?.message}>
-        <input type="number" min="0" step="0.01" className={InputClassName} {...register('paymentAmount', { valueAsNumber: true })} />
-      </Field>
       <div className="flex items-center justify-between pt-2">
         <div>
           {onDelete ? (
@@ -164,7 +211,95 @@ const TaskForm = ({
   )
 }
 
-export const TasksPage = ({ mode }: { mode: 'mine' | 'all' }) => {
+const TaskTable = ({
+  tasks,
+  projectMap,
+  showPaymentColumn,
+  onToggle,
+  onEdit,
+  onDelete,
+}: {
+  tasks: Task[]
+  projectMap: Map<string, Project>
+  showPaymentColumn: boolean
+  onToggle: (task: Task) => void
+  onEdit: (task: Task) => void
+  onDelete: (taskId: string) => void
+}) => {
+  const columns = showPaymentColumn ? taskTableColumnsWithPayment : taskTableColumnsNoPayment
+
+  return (
+    <div className={cn('grid gap-x-4 px-5', columns)}>
+      <div className="col-span-full grid grid-cols-subgrid items-center border-b border-border py-2.5 text-[11px] font-medium uppercase text-muted-foreground">
+        <span />
+        <span>Наименование</span>
+        <span>Срок</span>
+        <span>Проект</span>
+        {showPaymentColumn ? <span>Оплата</span> : null}
+        <span>Статус</span>
+        <span />
+      </div>
+      {tasks.map((task) => {
+        const project = projectMap.get(task.projectId)
+        const showPayment = project?.paymentType !== 'none'
+
+        return (
+          <div
+            key={task.id}
+            className="col-span-full grid grid-cols-subgrid items-center gap-y-0.5 border-b border-border py-2.5 text-[13px] last:border-b-0"
+          >
+            <button
+              type="button"
+              onClick={() => onToggle(task)}
+              className="flex h-4 w-4 items-center justify-center text-muted-foreground"
+            >
+              {task.status === 'done' ? <CheckCircle2 className="h-4 w-4 text-primary" /> : <Circle className="h-4 w-4" />}
+            </button>
+            <div className={cn('min-w-0 truncate', task.status === 'done' && 'text-muted-foreground line-through')}>{task.title}</div>
+            <div className="text-[12px] leading-[1.35] text-muted-foreground">
+              <div>{formatTaskDeadline(task.startAt)}</div>
+              <div>{formatTaskDeadline(task.endAt)}</div>
+            </div>
+            <div className="flex min-w-0 items-center gap-2 text-muted-foreground">
+              {project ? <ProjectDot color={project.color} /> : null}
+              <span className="truncate">{project?.name ?? '—'}</span>
+            </div>
+            {showPaymentColumn ? (
+              <div className="text-muted-foreground">
+                {showPayment ? `${task.paymentAmount.toLocaleString('ru-RU')} ₽` : null}
+              </div>
+            ) : null}
+            <div>
+              <StatusBadge label={taskStatusLabel[task.status]} tone={taskStatusTone[task.status]} />
+            </div>
+            <div className="flex items-center justify-end gap-1">
+              <button
+                type="button"
+                onClick={() => onEdit(task)}
+                className="rounded-lg p-1.5 text-muted-foreground hover:bg-background"
+              >
+                <Pencil className="h-4 w-4" />
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  if (window.confirm('Удалить задачу?')) {
+                    onDelete(task.id)
+                  }
+                }}
+                className="rounded-lg p-1.5 text-muted-foreground hover:bg-background"
+              >
+                <Trash2 className="h-4 w-4" />
+              </button>
+            </div>
+          </div>
+        )
+      })}
+    </div>
+  )
+}
+
+export const TasksPage = () => {
   const queryClient = useQueryClient()
   const [searchParams, setSearchParams] = useSearchParams()
   const [statusTab, setStatusTab] = useState<'all' | 'active' | 'done'>('all')
@@ -179,7 +314,7 @@ export const TasksPage = ({ mode }: { mode: 'mine' | 'all' }) => {
   })
 
   const tasksQuery = useQuery({
-    queryKey: ['tasks', mode, projectId, statusTab],
+    queryKey: ['tasks', projectId, statusTab],
     queryFn: () => {
       const query = new URLSearchParams()
       if (projectId) query.set('projectId', projectId)
@@ -193,7 +328,7 @@ export const TasksPage = ({ mode }: { mode: 'mine' | 'all' }) => {
     mutationFn: async (values: TaskFormValues) => {
       const payload = taskPayloadSchema.parse({
         ...values,
-        description: values.description || null,
+        description: values.description && plainTextFromHtml(values.description) ? values.description : null,
         startAt: toIsoDateTime(values.startAt),
         endAt: toIsoDateTime(values.endAt),
       })
@@ -210,7 +345,7 @@ export const TasksPage = ({ mode }: { mode: 'mine' | 'all' }) => {
     mutationFn: async ({ id, values }: { id: string; values: TaskFormValues }) => {
       await api.updateTask(id, {
         ...values,
-        description: values.description || null,
+        description: values.description && plainTextFromHtml(values.description) ? values.description : null,
         startAt: toIsoDateTime(values.startAt),
         endAt: toIsoDateTime(values.endAt),
       })
@@ -234,37 +369,93 @@ export const TasksPage = ({ mode }: { mode: 'mine' | 'all' }) => {
   })
 
   const toggleTaskStatus = useMutation({
-    mutationFn: async (task: Task) => {
-      await api.updateTask(task.id, { status: task.status === 'done' ? 'todo' : 'done' })
+    mutationFn: async ({ taskId, nextStatus }: { taskId: string; nextStatus: TaskStatus }) => {
+      const { item } = await api.updateTask(taskId, { status: nextStatus })
+      return item
     },
-    onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: ['tasks'] })
+    onMutate: async ({ taskId, nextStatus }) => {
+      await queryClient.cancelQueries({ queryKey: ['tasks'] })
+
+      const snapshots = queryClient
+        .getQueriesData<{ items: Task[] }>({ queryKey: ['tasks'] })
+        .map(([queryKey, data]) => ({ queryKey, data }))
+
+      snapshots.forEach(({ queryKey, data }) => {
+        if (!data) {
+          return
+        }
+
+        const [, queryProjectId, queryStatusTab] = queryKey as ['tasks', string, 'all' | 'active' | 'done']
+        const task = data.items.find((item) => item.id === taskId)
+
+        if (!task) {
+          return
+        }
+
+        if (queryProjectId && task.projectId !== queryProjectId) {
+          return
+        }
+
+        let nextItems = data.items
+
+        if (queryStatusTab === 'done' && nextStatus !== 'done') {
+          nextItems = data.items.filter((item) => item.id !== taskId)
+        } else if (queryStatusTab === 'active' && nextStatus !== 'in_progress') {
+          nextItems = data.items.filter((item) => item.id !== taskId)
+        } else {
+          nextItems = data.items.map((item) => (item.id === taskId ? { ...item, status: nextStatus } : item))
+        }
+
+        queryClient.setQueryData(queryKey, { items: nextItems })
+      })
+
+      return { snapshots }
+    },
+    onError: (_error, _variables, context) => {
+      context?.snapshots.forEach(({ queryKey, data }) => {
+        queryClient.setQueryData(queryKey, data)
+      })
+    },
+    onSuccess: (updatedTask) => {
+      queryClient.setQueriesData<{ items: Task[] }>({ queryKey: ['tasks'] }, (old) => {
+        if (!old) {
+          return old
+        }
+
+        if (!old.items.some((item) => item.id === updatedTask.id)) {
+          return old
+        }
+
+        return {
+          items: old.items.map((item) => (item.id === updatedTask.id ? updatedTask : item)),
+        }
+      })
     },
   })
 
   const projects = projectsQuery.data?.items ?? []
-  const projectMap = new Map(projects.map((project) => [project.id, project]))
+  const projectMap = useMemo(() => new Map(projects.map((project) => [project.id, project])), [projects])
   const tasks = tasksQuery.data?.items ?? []
-  const groupedTasks = groupBy(
-    tasks.filter((task) => (mode === 'mine' ? task.status !== 'cancelled' : true)),
-    (task) => getTaskGroupLabel(task.startAt),
-  )
+  const groupedTasks = groupBy(tasks, (task) => getTaskGroupLabel(task.startAt))
   const groups = ['Сегодня', 'Завтра', 'На этой неделе', 'Позже', 'Просрочено'].filter((group) => groupedTasks[group]?.length)
 
+  const showPaymentColumn = useMemo(
+    () => tasks.some((task) => projectMap.get(task.projectId)?.paymentType !== 'none'),
+    [tasks, projectMap],
+  )
+
   return (
-    <div className="min-h-screen bg-[var(--surface)]">
+    <div className="min-h-full bg-background">
       <PageHeader
-        title={mode === 'mine' ? 'Мои задачи' : 'Все задачи'}
+        title="Задачи"
         tabs={
-          <Tabs
-            active={statusTab}
-            onChange={(value) => setStatusTab(value as 'all' | 'active' | 'done')}
-            items={[
-              { value: 'all', label: 'Все' },
-              { value: 'active', label: 'В работе' },
-              { value: 'done', label: 'Готово' },
-            ]}
-          />
+          <Tabs value={statusTab} onValueChange={(value) => setStatusTab(value as 'all' | 'active' | 'done')}>
+            <TabsList>
+              <TabsTrigger value="all">Все</TabsTrigger>
+              <TabsTrigger value="active">В работе</TabsTrigger>
+              <TabsTrigger value="done">Готово</TabsTrigger>
+            </TabsList>
+          </Tabs>
         }
         actions={
           <div className="flex items-center gap-2">
@@ -293,7 +484,7 @@ export const TasksPage = ({ mode }: { mode: 'mine' | 'all' }) => {
           </div>
         }
       />
-      <div className="space-y-4 px-8 py-6">
+      <div className="space-y-3 px-5 py-4">
         {projects.length === 0 ? (
           <EmptyState title="Сначала создайте проект" description="У задачи обязательно должен быть выбран проект." />
         ) : tasksQuery.isLoading || projectsQuery.isLoading ? (
@@ -312,91 +503,40 @@ export const TasksPage = ({ mode }: { mode: 'mine' | 'all' }) => {
                     setSheetTask(null)
                     setIsSheetOpen(true)
                   }}
-                  className="text-[12px] font-medium text-[var(--accent)]"
+                  className="text-xs font-medium text-primary"
                 >
                   + Новая задача
                 </button>
               }
             >
-              <TableHeader>
-                <div className="grid grid-cols-[minmax(280px,2.1fr)_1fr_1fr_0.8fr_0.8fr_auto] gap-4">
-                  <span>Наименование</span>
-                  <span>Срок</span>
-                  <span>Проект</span>
-                  <span>Оплата</span>
-                  <span>Статус</span>
-                  <span />
-                </div>
-              </TableHeader>
-              <div className="divide-y divide-[var(--line)]">
-                {groupedTasks[group]?.map((task) => {
-                  const project = projectMap.get(task.projectId)
-                  return (
-                    <div
-                      key={task.id}
-                      className="grid h-11 grid-cols-[minmax(280px,2.1fr)_1fr_1fr_0.8fr_0.8fr_auto] items-center gap-4 px-5 text-[13px]"
-                    >
-                      <div className="flex min-w-0 items-center gap-2">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            void toggleTaskStatus.mutateAsync(task)
-                          }}
-                          className="text-[var(--text-muted)]"
-                        >
-                          {task.status === 'done' ? (
-                            <CheckCircle2 className="h-4 w-4 text-[#10b981]" />
-                          ) : (
-                            <Circle className="h-4 w-4" />
-                          )}
-                        </button>
-                        <div className={cn('truncate', task.status === 'done' && 'text-[var(--text-muted)] line-through')}>
-                          {task.title}
-                        </div>
-                      </div>
-                      <div className="text-[var(--text-secondary)]">
-                        {formatDateLabel(task.startAt)} — {formatDateLabel(task.endAt)}
-                      </div>
-                      <div className="flex items-center gap-2 text-[var(--text-secondary)]">
-                        {project ? <ProjectDot color={project.color} /> : null}
-                        <span className="truncate">{project?.name ?? '—'}</span>
-                      </div>
-                      <div className="text-[var(--text-secondary)]">{task.paymentAmount.toLocaleString('ru-RU')} ₽</div>
-                      <div>
-                        <StatusBadge label={taskStatusLabel[task.status]} tone={taskStatusTone[task.status]} />
-                      </div>
-                      <div className="flex items-center justify-end gap-1">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setSheetTask(task)
-                            setIsSheetOpen(true)
-                          }}
-                          className="rounded-lg p-1.5 text-[var(--text-secondary)] hover:bg-[var(--surface)]"
-                        >
-                          <Pencil className="h-4 w-4" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            if (window.confirm('Удалить задачу?')) {
-                              void deleteTask.mutateAsync(task.id)
-                            }
-                          }}
-                          className="rounded-lg p-1.5 text-[var(--text-secondary)] hover:bg-[var(--surface)]"
-                        >
-                          <Trash2 className="h-4 w-4" />
-                        </button>
-                      </div>
-                    </div>
-                  )
-                })}
-              </div>
+              <TaskTable
+                tasks={groupedTasks[group] ?? []}
+                projectMap={projectMap}
+                showPaymentColumn={showPaymentColumn}
+                onToggle={(task) => {
+                  toggleTaskStatus.mutate({
+                    taskId: task.id,
+                    nextStatus: task.status === 'done' ? 'todo' : 'done',
+                  })
+                }}
+                onEdit={(task) => {
+                  setSheetTask(task)
+                  setIsSheetOpen(true)
+                }}
+                onDelete={(taskId) => {
+                  void deleteTask.mutateAsync(taskId)
+                }}
+              />
             </SectionGroup>
           ))
         )}
       </div>
-      <Sheet open={isSheetOpen} title={sheetTask ? 'Редактировать задачу' : 'Новая задача'} onClose={() => setIsSheetOpen(false)}>
+      <Sheet open={isSheetOpen} onOpenChange={(open) => { if (!open) setIsSheetOpen(false) }}>
+        <SheetContent className="overflow-y-auto sm:max-w-md">
+          <SheetHeader>
+            <SheetTitle>{sheetTask ? 'Редактировать задачу' : 'Новая задача'}</SheetTitle>
+          </SheetHeader>
+          <div className="px-4 pb-4">
         <TaskForm
           projects={projects}
           task={sheetTask}
@@ -418,6 +558,8 @@ export const TasksPage = ({ mode }: { mode: 'mine' | 'all' }) => {
               : null
           }
         />
+          </div>
+        </SheetContent>
       </Sheet>
     </div>
   )
