@@ -13,6 +13,6 @@ export const Field = ({
   <div className="grid gap-2">
     <Label>{label}</Label>
     {children}
-    {error ? <p className="text-sm text-destructive">{error}</p> : null}
+    {error ? <p className="text-xs text-destructive">{error}</p> : null}
   </div>
 )

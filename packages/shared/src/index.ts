@@ -3,7 +3,7 @@ import { z } from 'zod'
 export const plainTextFromHtml = (value: string) => value.replace(/<[^>]*>/g, '').replace(/&nbsp;/g, ' ').trim()
 
 const richTextSchema = z.string().max(32000)
-const requiredRichTextSchema = richTextSchema.refine((value) => plainTextFromHtml(value).length > 0, 'Content is required')
+const requiredRichTextSchema = richTextSchema.refine((value) => plainTextFromHtml(value).length > 0, 'Введите текст')
 
 export const paymentTypeSchema = z.enum(['hourly', 'fixed', 'none'])
 export const projectStatusSchema = z.enum(['active', 'paused', 'completed', 'archived'])
@@ -29,7 +29,7 @@ export const profileSchema = z.object({
 export const projectSchema = z.object({
   id: idSchema,
   userId: idSchema,
-  name: z.string().trim().min(1).max(120),
+  name: z.string().trim().min(1, 'Введите название').max(120, 'Название слишком длинное'),
   description: nullableString,
   paymentType: paymentTypeSchema,
   hourlyRate: optionalMoneySchema,
@@ -41,7 +41,7 @@ export const projectSchema = z.object({
 })
 
 const projectPayloadBaseSchema = z.object({
-  name: z.string().trim().min(1).max(120),
+  name: z.string().trim().min(1, 'Введите название').max(120, 'Название слишком длинное'),
   description: richTextSchema.optional().nullable(),
   paymentType: paymentTypeSchema,
   hourlyRate: optionalMoneySchema.optional(),
@@ -74,19 +74,21 @@ const refineProjectPayment = (
 export const projectPayloadSchema = projectPayloadBaseSchema.superRefine(refineProjectPayment)
 
 export const projectUpdateSchema = projectPayloadBaseSchema
+  .extend({ status: projectStatusSchema.optional() })
   .partial()
   .superRefine(refineProjectPayment)
-  .refine((value) => Object.keys(value).length > 0, 'At least one field is required')
+  .refine((value) => Object.keys(value).length > 0, 'Нужно изменить хотя бы одно поле')
 
 export const taskSchema = z.object({
   id: idSchema,
   userId: idSchema,
   projectId: idSchema,
-  title: z.string().trim().min(1).max(160),
+  title: z.string().trim().min(1, 'Введите название').max(160, 'Название слишком длинное'),
   description: nullableString,
-  startAt: dateTimeSchema,
-  endAt: dateTimeSchema,
+  startAt: dateTimeSchema.nullable(),
+  endAt: dateTimeSchema.nullable(),
   paymentAmount: moneySchema,
+  plannedMinutes: z.number().int().min(0).max(1440).nullable(),
   status: taskStatusSchema,
   createdAt: dateTimeSchema,
   updatedAt: dateTimeSchema,
@@ -94,23 +96,24 @@ export const taskSchema = z.object({
 
 const taskPayloadBaseSchema = z.object({
   projectId: idSchema,
-  title: z.string().trim().min(1).max(160),
+  title: z.string().trim().min(1, 'Введите название').max(160, 'Название слишком длинное'),
   description: z.string().max(32000).optional().nullable(),
-  startAt: dateTimeSchema,
-  endAt: dateTimeSchema,
+  startAt: dateTimeSchema.nullable(),
+  endAt: dateTimeSchema.nullable(),
   paymentAmount: moneySchema,
+  plannedMinutes: z.number().int().min(0).max(1440).nullable().optional(),
   status: taskStatusSchema.default('todo'),
 })
 
 const refineTaskDates = (
-  value: { startAt?: string; endAt?: string },
+  value: { startAt?: string | null; endAt?: string | null },
   ctx: z.RefinementCtx,
 ) => {
   if (value.startAt && value.endAt && new Date(value.endAt).getTime() < new Date(value.startAt).getTime()) {
     ctx.addIssue({
       code: z.ZodIssueCode.custom,
       path: ['endAt'],
-      message: 'End date must be later than start date',
+      message: 'Дата окончания должна быть позже даты начала',
     })
   }
 }
@@ -118,9 +121,10 @@ const refineTaskDates = (
 export const taskPayloadSchema = taskPayloadBaseSchema.superRefine(refineTaskDates)
 
 export const taskUpdateSchema = taskPayloadBaseSchema
+  .extend({ status: taskStatusSchema.optional() })
   .partial()
   .superRefine(refineTaskDates)
-  .refine((value) => Object.keys(value).length > 0, 'At least one field is required')
+  .refine((value) => Object.keys(value).length > 0, 'Нужно изменить хотя бы одно поле')
 
 export const tasksFilterSchema = z.object({
   projectId: idSchema.optional(),
@@ -140,6 +144,7 @@ export const scheduleEntrySchema = z.object({
   content: requiredRichTextSchema,
   taskId: idSchema.nullable(),
   status: scheduleStatusSchema,
+  plannedMinutes: z.number().int().min(0).max(1440).nullable(),
   sortOrder: z.number().int(),
   createdAt: dateTimeSchema,
   updatedAt: dateTimeSchema,
@@ -150,13 +155,14 @@ export const scheduleEntryPayloadSchema = z.object({
   content: requiredRichTextSchema,
   taskId: idSchema.nullable().optional(),
   status: scheduleStatusSchema.default('not_started'),
+  plannedMinutes: z.number().int().min(0).max(1440).nullable().optional(),
   sortOrder: z.number().int().optional(),
 })
 
-export const scheduleEntryUpdateSchema = scheduleEntryPayloadSchema.partial().refine(
-  (value) => Object.keys(value).length > 0,
-  'At least one field is required',
-)
+export const scheduleEntryUpdateSchema = scheduleEntryPayloadSchema
+  .extend({ status: scheduleStatusSchema.optional() })
+  .partial()
+  .refine((value) => Object.keys(value).length > 0, 'Нужно изменить хотя бы одно поле')
 
 export const scheduleFilterSchema = z.object({
   from: dateSchema,
@@ -166,30 +172,34 @@ export const scheduleFilterSchema = z.object({
 export const goalSchema = z.object({
   id: idSchema,
   userId: idSchema,
-  title: z.string().trim().min(1).max(160),
+  title: z.string().trim().min(1, 'Введите название').max(160, 'Название слишком длинное'),
   description: nullableString,
   targetDate: dateSchema.nullable(),
   status: goalStatusSchema,
+  sortOrder: z.number().int(),
   createdAt: dateTimeSchema,
   updatedAt: dateTimeSchema,
 })
 
 export const goalPayloadSchema = z.object({
-  title: z.string().trim().min(1).max(160),
+  title: z.string().trim().min(1, 'Введите название').max(160, 'Название слишком длинное'),
   description: richTextSchema.optional().nullable(),
   targetDate: dateSchema.optional().nullable(),
   status: goalStatusSchema.default('not_started'),
+  sortOrder: z.number().int().optional(),
 })
 
-export const goalUpdateSchema = goalPayloadSchema.partial().refine(
-  (value) => Object.keys(value).length > 0,
-  'At least one field is required',
-)
+export const goalUpdateSchema = goalPayloadSchema
+  .extend({ status: goalStatusSchema.optional() })
+  .partial()
+  .refine((value) => Object.keys(value).length > 0, 'Нужно изменить хотя бы одно поле')
 
 export const goalStepSchema = z.object({
   id: idSchema,
   goalId: idSchema,
-  title: z.string().trim().min(1).max(160),
+  parentStepId: idSchema.nullable(),
+  title: z.string().trim().min(1, 'Введите название').max(160, 'Название слишком длинное'),
+  description: nullableString,
   startAt: dateTimeSchema.nullable(),
   endAt: dateTimeSchema.nullable(),
   status: goalStatusSchema,
@@ -199,7 +209,9 @@ export const goalStepSchema = z.object({
 })
 
 const goalStepPayloadBaseSchema = z.object({
-  title: z.string().trim().min(1).max(160),
+  parentStepId: idSchema.optional().nullable(),
+  title: z.string().trim().min(1, 'Введите название').max(160, 'Название слишком длинное'),
+  description: richTextSchema.optional().nullable(),
   startAt: dateTimeSchema.optional().nullable(),
   endAt: dateTimeSchema.optional().nullable(),
   status: goalStatusSchema.default('not_started'),
@@ -214,7 +226,7 @@ const refineGoalStepDates = (
     ctx.addIssue({
       code: z.ZodIssueCode.custom,
       path: ['endAt'],
-      message: 'End date must be later than start date',
+      message: 'Дата окончания должна быть позже даты начала',
     })
   }
 }
@@ -222,9 +234,10 @@ const refineGoalStepDates = (
 export const goalStepPayloadSchema = goalStepPayloadBaseSchema.superRefine(refineGoalStepDates)
 
 export const goalStepUpdateSchema = goalStepPayloadBaseSchema
+  .extend({ status: goalStatusSchema.optional() })
   .partial()
   .superRefine(refineGoalStepDates)
-  .refine((value) => Object.keys(value).length > 0, 'At least one field is required')
+  .refine((value) => Object.keys(value).length > 0, 'Нужно изменить хотя бы одно поле')
 
 export const authCredentialsSchema = z.object({
   email: z.email(),

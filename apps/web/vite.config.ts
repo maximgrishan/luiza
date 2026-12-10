@@ -10,6 +10,7 @@ const monorepoRoot = path.resolve(rootDir, '../..')
 export default defineConfig({
   plugins: [react(), tailwindcss()],
   resolve: {
+    extensions: ['.mjs', '.mts', '.ts', '.tsx', '.jsx', '.js', '.json'],
     alias: {
       '@': path.resolve(rootDir, 'src'),
       '@luiza/shared': path.resolve(monorepoRoot, 'packages/shared/src/index.ts'),

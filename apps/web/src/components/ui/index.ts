@@ -1,3 +1,5 @@
+export { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger } from './alert-dialog'
+export { ConfirmDeleteDialog } from './confirm-delete'
 export { Badge } from './badge'
 export { Button } from './button'
 export { Calendar } from './calendar'

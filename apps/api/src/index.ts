@@ -74,9 +74,10 @@ type DbTask = {
   project_id: string
   title: string
   description: string | null
-  start_at: string
-  end_at: string
+  start_at: string | null
+  end_at: string | null
   payment_amount: number
+  planned_minutes: number | null
   status: 'todo' | 'in_progress' | 'done' | 'cancelled'
   created_at: string
   updated_at: string
@@ -89,6 +90,7 @@ type DbScheduleEntry = {
   content: string
   task_id: string | null
   status: 'not_started' | 'in_progress' | 'done'
+  planned_minutes: number | null
   sort_order: number
   created_at: string
   updated_at: string
@@ -101,6 +103,7 @@ type DbGoal = {
   description: string | null
   target_date: string | null
   status: 'not_started' | 'in_progress' | 'completed'
+  sort_order: number
   created_at: string
   updated_at: string
 }
@@ -108,7 +111,9 @@ type DbGoal = {
 type DbGoalStep = {
   id: string
   goal_id: string
+  parent_step_id: string | null
   title: string
+  description: string | null
   start_at: string | null
   end_at: string | null
   status: 'not_started' | 'in_progress' | 'completed'
@@ -138,10 +143,10 @@ app.use(express.json())
 const projectColumns =
   'id,user_id,name,description,payment_type,hourly_rate,fixed_amount,color,status,created_at,updated_at'
 const taskColumns =
-  'id,user_id,project_id,title,description,start_at,end_at,payment_amount,status,created_at,updated_at'
-const scheduleColumns = 'id,user_id,entry_date,content,task_id,status,sort_order,created_at,updated_at'
-const goalColumns = 'id,user_id,title,description,target_date,status,created_at,updated_at'
-const goalStepColumns = 'id,goal_id,title,start_at,end_at,status,sort_order,created_at,updated_at'
+  'id,user_id,project_id,title,description,start_at,end_at,payment_amount,planned_minutes,status,created_at,updated_at'
+const scheduleColumns = 'id,user_id,entry_date,content,task_id,status,planned_minutes,sort_order,created_at,updated_at'
+const goalColumns = 'id,user_id,title,description,target_date,status,sort_order,created_at,updated_at'
+const goalStepColumns = 'id,goal_id,parent_step_id,title,description,start_at,end_at,status,sort_order,created_at,updated_at'
 
 const mapProject = (row: DbProject) => ({
   id: row.id,
@@ -166,6 +171,7 @@ const mapTask = (row: DbTask) => ({
   startAt: row.start_at,
   endAt: row.end_at,
   paymentAmount: row.payment_amount,
+  plannedMinutes: row.planned_minutes,
   status: row.status,
   createdAt: row.created_at,
   updatedAt: row.updated_at,
@@ -178,6 +184,7 @@ const mapScheduleEntry = (row: DbScheduleEntry) => ({
   content: row.content,
   taskId: row.task_id,
   status: row.status,
+  plannedMinutes: row.planned_minutes,
   sortOrder: row.sort_order,
   createdAt: row.created_at,
   updatedAt: row.updated_at,
@@ -190,6 +197,7 @@ const mapGoal = (row: DbGoal) => ({
   description: row.description,
   targetDate: row.target_date,
   status: row.status,
+  sortOrder: row.sort_order,
   createdAt: row.created_at,
   updatedAt: row.updated_at,
 })
@@ -197,7 +205,9 @@ const mapGoal = (row: DbGoal) => ({
 const mapGoalStep = (row: DbGoalStep) => ({
   id: row.id,
   goalId: row.goal_id,
+  parentStepId: row.parent_step_id,
   title: row.title,
+  description: row.description,
   startAt: row.start_at,
   endAt: row.end_at,
   status: row.status,
@@ -216,6 +226,73 @@ const asyncHandler =
     void handler(request, response, next).catch(next)
   }
 
+type CachedUser = {
+  user: AuthedRequest['user']
+  expiresAt: number
+}
+
+const AUTH_CACHE_TTL_MS = 60_000
+const AUTH_CACHE_MAX_SIZE = 200
+const authTokenCache = new Map<string, CachedUser>()
+const authInFlight = new Map<string, Promise<AuthedRequest['user'] | null>>()
+
+const getJwtExpiryMs = (token: string): number | null => {
+  try {
+    const parts = token.split('.')
+    if (parts.length < 2) return null
+    const payload = JSON.parse(Buffer.from(parts[1], 'base64url').toString('utf8')) as { exp?: unknown }
+    return typeof payload.exp === 'number' ? payload.exp * 1000 : null
+  } catch {
+    return null
+  }
+}
+
+const resolveUserFromToken = async (token: string): Promise<AuthedRequest['user'] | null> => {
+  const now = Date.now()
+  const cached = authTokenCache.get(token)
+  if (cached && cached.expiresAt > now) {
+    return cached.user
+  }
+  if (cached) {
+    authTokenCache.delete(token)
+  }
+
+  const pending = authInFlight.get(token)
+  if (pending) {
+    return pending
+  }
+
+  const promise = (async () => {
+    const { data, error } = await supabase.auth.getUser(token)
+    if (error || !data.user) {
+      return null
+    }
+
+    const user: AuthedRequest['user'] = {
+      id: data.user.id,
+      email: data.user.email ?? null,
+    }
+
+    const jwtExp = getJwtExpiryMs(token)
+    const expiresAt = jwtExp ? Math.min(Date.now() + AUTH_CACHE_TTL_MS, jwtExp - 5_000) : Date.now() + AUTH_CACHE_TTL_MS
+
+    if (expiresAt > Date.now()) {
+      if (authTokenCache.size >= AUTH_CACHE_MAX_SIZE) {
+        const oldestKey = authTokenCache.keys().next().value
+        if (oldestKey) authTokenCache.delete(oldestKey)
+      }
+      authTokenCache.set(token, { user, expiresAt })
+    }
+
+    return user
+  })().finally(() => {
+    authInFlight.delete(token)
+  })
+
+  authInFlight.set(token, promise)
+  return promise
+}
+
 const authMiddleware = asyncHandler(async (request, response, next) => {
   const token = request.headers.authorization?.replace(/^Bearer\s+/i, '').trim()
 
@@ -224,17 +301,14 @@ const authMiddleware = asyncHandler(async (request, response, next) => {
     return
   }
 
-  const { data, error } = await supabase.auth.getUser(token)
+  const user = await resolveUserFromToken(token)
 
-  if (error || !data.user) {
+  if (!user) {
     response.status(401).json({ error: 'Invalid session token' })
     return
   }
 
-  ;(request as AuthedRequest).user = {
-    id: data.user.id,
-    email: data.user.email ?? null,
-  }
+  ;(request as AuthedRequest).user = user
 
   next()
 })
@@ -367,13 +441,31 @@ const getNextScheduleSortOrder = async (userId: string, entryDate: string) => {
   return ((data?.[0] as { sort_order: number } | undefined)?.sort_order ?? -1) + 1
 }
 
-const getNextGoalStepSortOrder = async (goalId: string) => {
+const getNextGoalSortOrder = async (userId: string) => {
   const { data, error } = await supabase
+    .from('goals')
+    .select('sort_order')
+    .eq('user_id', userId)
+    .is('deleted_at', null)
+    .order('sort_order', { ascending: false })
+    .limit(1)
+
+  if (error) {
+    throw error
+  }
+
+  return ((data?.[0] as { sort_order: number } | undefined)?.sort_order ?? -1) + 1
+}
+
+const getNextGoalStepSortOrder = async (goalId: string, parentStepId: string | null) => {
+  let query = supabase
     .from('goal_steps')
     .select('sort_order')
     .eq('goal_id', goalId)
-    .order('sort_order', { ascending: false })
-    .limit(1)
+
+  query = parentStepId ? query.eq('parent_step_id', parentStepId) : query.is('parent_step_id', null)
+
+  const { data, error } = await query.order('sort_order', { ascending: false }).limit(1)
 
   if (error) {
     throw error
@@ -481,7 +573,6 @@ app.patch(
     const userId = (request as AuthedRequest).user.id
     const projectId = routeParam(request.params.id)
     const payload = parseBody<ProjectUpdate>(projectUpdateSchema, request.body)
-    await requireProject(userId, projectId)
 
     const update: Record<string, unknown> = {}
 
@@ -505,10 +596,14 @@ app.patch(
       .eq('id', projectId)
       .eq('user_id', userId)
       .select(projectColumns)
-      .single<DbProject>()
+      .maybeSingle<DbProject>()
 
     if (error) {
       throw error
+    }
+
+    if (!data) {
+      throw new ResponseError(404, 'Project not found')
     }
 
     response.json({ item: mapProject(data) })
@@ -520,12 +615,21 @@ app.delete(
   asyncHandler(async (request, response) => {
     const userId = (request as AuthedRequest).user.id
     const projectId = routeParam(request.params.id)
-    await requireProject(userId, projectId)
 
-    const { error } = await supabase.from('projects').delete().eq('id', projectId).eq('user_id', userId)
+    const { data, error } = await supabase
+      .from('projects')
+      .delete()
+      .eq('id', projectId)
+      .eq('user_id', userId)
+      .select('id')
+      .maybeSingle()
 
     if (error) {
       throw error
+    }
+
+    if (!data) {
+      throw new ResponseError(404, 'Project not found')
     }
 
     response.status(204).send()
@@ -574,6 +678,7 @@ app.post(
         start_at: payload.startAt,
         end_at: payload.endAt,
         payment_amount: payload.paymentAmount,
+        planned_minutes: payload.plannedMinutes ?? null,
         status: payload.status,
       })
       .select(taskColumns)
@@ -602,7 +707,6 @@ app.patch(
     const userId = (request as AuthedRequest).user.id
     const taskId = routeParam(request.params.id)
     const payload = parseBody<TaskUpdate>(taskUpdateSchema, request.body)
-    await requireTask(userId, taskId)
 
     if (payload.projectId) {
       await requireProject(userId, payload.projectId)
@@ -616,6 +720,7 @@ app.patch(
     if (payload.startAt !== undefined) update.start_at = payload.startAt
     if (payload.endAt !== undefined) update.end_at = payload.endAt
     if (payload.paymentAmount !== undefined) update.payment_amount = payload.paymentAmount
+    if (payload.plannedMinutes !== undefined) update.planned_minutes = payload.plannedMinutes
     if (payload.status !== undefined) update.status = payload.status
 
     const { data, error } = await supabase
@@ -624,10 +729,14 @@ app.patch(
       .eq('id', taskId)
       .eq('user_id', userId)
       .select(taskColumns)
-      .single<DbTask>()
+      .maybeSingle<DbTask>()
 
     if (error) {
       throw error
+    }
+
+    if (!data) {
+      throw new ResponseError(404, 'Task not found')
     }
 
     response.json({ item: mapTask(data) })
@@ -639,12 +748,21 @@ app.delete(
   asyncHandler(async (request, response) => {
     const userId = (request as AuthedRequest).user.id
     const taskId = routeParam(request.params.id)
-    await requireTask(userId, taskId)
 
-    const { error } = await supabase.from('tasks').delete().eq('id', taskId).eq('user_id', userId)
+    const { data, error } = await supabase
+      .from('tasks')
+      .delete()
+      .eq('id', taskId)
+      .eq('user_id', userId)
+      .select('id')
+      .maybeSingle()
 
     if (error) {
       throw error
+    }
+
+    if (!data) {
+      throw new ResponseError(404, 'Task not found')
     }
 
     response.status(204).send()
@@ -692,6 +810,7 @@ app.post(
         content: payload.content,
         task_id: payload.taskId ?? null,
         status: payload.status,
+        planned_minutes: payload.plannedMinutes ?? null,
         sort_order: sortOrder,
       })
       .select(scheduleColumns)
@@ -711,7 +830,6 @@ app.patch(
     const userId = (request as AuthedRequest).user.id
     const entryId = routeParam(request.params.id)
     const payload = parseBody<ScheduleEntryUpdate>(scheduleEntryUpdateSchema, request.body)
-    await requireScheduleEntry(userId, entryId)
     await ensureTaskBelongsToUser(userId, payload.taskId)
 
     const update: Record<string, unknown> = {}
@@ -720,6 +838,7 @@ app.patch(
     if (payload.content !== undefined) update.content = payload.content
     if (payload.taskId !== undefined) update.task_id = payload.taskId
     if (payload.status !== undefined) update.status = payload.status
+    if (payload.plannedMinutes !== undefined) update.planned_minutes = payload.plannedMinutes
     if (payload.sortOrder !== undefined) update.sort_order = payload.sortOrder
 
     const { data, error } = await supabase
@@ -728,10 +847,14 @@ app.patch(
       .eq('id', entryId)
       .eq('user_id', userId)
       .select(scheduleColumns)
-      .single<DbScheduleEntry>()
+      .maybeSingle<DbScheduleEntry>()
 
     if (error) {
       throw error
+    }
+
+    if (!data) {
+      throw new ResponseError(404, 'Schedule entry not found')
     }
 
     response.json({ item: mapScheduleEntry(data) })
@@ -743,16 +866,21 @@ app.delete(
   asyncHandler(async (request, response) => {
     const userId = (request as AuthedRequest).user.id
     const entryId = routeParam(request.params.id)
-    await requireScheduleEntry(userId, entryId)
 
-    const { error } = await supabase
+    const { data, error } = await supabase
       .from('schedule_entries')
       .delete()
       .eq('id', entryId)
       .eq('user_id', userId)
+      .select('id')
+      .maybeSingle()
 
     if (error) {
       throw error
+    }
+
+    if (!data) {
+      throw new ResponseError(404, 'Schedule entry not found')
     }
 
     response.status(204).send()
@@ -766,9 +894,11 @@ app.get(
     const archived = request.query.archived === 'true'
 
     let query = supabase.from('goals').select(goalColumns).eq('user_id', userId)
-    query = archived ? query.eq('status', 'completed') : query.neq('status', 'completed')
+    query = archived ? query.not('deleted_at', 'is', null) : query.is('deleted_at', null)
 
-    const { data, error } = await query.order('created_at', { ascending: false })
+    const { data, error } = await query
+      .order('sort_order', { ascending: true })
+      .order('created_at', { ascending: false })
 
     if (error) {
       throw error
@@ -783,6 +913,7 @@ app.post(
   asyncHandler(async (request, response) => {
     const userId = (request as AuthedRequest).user.id
     const payload = parseBody<GoalPayload>(goalPayloadSchema, request.body)
+    const sortOrder = payload.sortOrder ?? (await getNextGoalSortOrder(userId))
 
     const { data, error } = await supabase
       .from('goals')
@@ -792,6 +923,7 @@ app.post(
         description: payload.description ?? null,
         target_date: payload.targetDate ?? null,
         status: payload.status,
+        sort_order: sortOrder,
       })
       .select(goalColumns)
       .single<DbGoal>()
@@ -819,7 +951,6 @@ app.patch(
     const userId = (request as AuthedRequest).user.id
     const goalId = routeParam(request.params.id)
     const payload = parseBody<GoalUpdate>(goalUpdateSchema, request.body)
-    await requireGoal(userId, goalId)
 
     const update: Record<string, unknown> = {}
 
@@ -827,6 +958,7 @@ app.patch(
     if (payload.description !== undefined) update.description = payload.description ?? null
     if (payload.targetDate !== undefined) update.target_date = payload.targetDate
     if (payload.status !== undefined) update.status = payload.status
+    if (payload.sortOrder !== undefined) update.sort_order = payload.sortOrder
 
     const { data, error } = await supabase
       .from('goals')
@@ -834,10 +966,14 @@ app.patch(
       .eq('id', goalId)
       .eq('user_id', userId)
       .select(goalColumns)
-      .single<DbGoal>()
+      .maybeSingle<DbGoal>()
 
     if (error) {
       throw error
+    }
+
+    if (!data) {
+      throw new ResponseError(404, 'Goal not found')
     }
 
     response.json({ item: mapGoal(data) })
@@ -849,15 +985,54 @@ app.delete(
   asyncHandler(async (request, response) => {
     const userId = (request as AuthedRequest).user.id
     const goalId = routeParam(request.params.id)
-    await requireGoal(userId, goalId)
+    const permanent = request.query.permanent === 'true'
 
-    const { error } = await supabase.from('goals').delete().eq('id', goalId).eq('user_id', userId)
+    const { data, error } = permanent
+      ? await supabase.from('goals').delete().eq('id', goalId).eq('user_id', userId).select('id').maybeSingle()
+      : await supabase
+          .from('goals')
+          .update({ deleted_at: new Date().toISOString() })
+          .eq('id', goalId)
+          .eq('user_id', userId)
+          .is('deleted_at', null)
+          .select('id')
+          .maybeSingle()
 
     if (error) {
       throw error
     }
 
+    if (!data) {
+      throw new ResponseError(404, 'Goal not found')
+    }
+
     response.status(204).send()
+  }),
+)
+
+app.post(
+  '/api/goals/:id/restore',
+  asyncHandler(async (request, response) => {
+    const userId = (request as AuthedRequest).user.id
+    const goalId = routeParam(request.params.id)
+
+    const { data, error } = await supabase
+      .from('goals')
+      .update({ deleted_at: null })
+      .eq('id', goalId)
+      .eq('user_id', userId)
+      .select(goalColumns)
+      .maybeSingle<DbGoal>()
+
+    if (error) {
+      throw error
+    }
+
+    if (!data) {
+      throw new ResponseError(404, 'Goal not found')
+    }
+
+    response.json({ item: mapGoal(data) })
   }),
 )
 
@@ -890,13 +1065,24 @@ app.post(
     const goalId = routeParam(request.params.id)
     await requireGoal(userId, goalId)
     const payload = parseBody<GoalStepPayload>(goalStepPayloadSchema, request.body)
-    const sortOrder = payload.sortOrder ?? (await getNextGoalStepSortOrder(goalId))
+    const parentStepId = payload.parentStepId ?? null
+
+    if (parentStepId) {
+      const parentStep = await requireGoalStep(goalId, parentStepId)
+      if (parentStep.parent_step_id !== null) {
+        throw new ResponseError(400, 'Substeps cannot be nested more than one level')
+      }
+    }
+
+    const sortOrder = payload.sortOrder ?? (await getNextGoalStepSortOrder(goalId, parentStepId))
 
     const { data, error } = await supabase
       .from('goal_steps')
       .insert({
         goal_id: goalId,
+        parent_step_id: parentStepId,
         title: payload.title,
+        description: payload.description ?? null,
         start_at: payload.startAt ?? null,
         end_at: payload.endAt ?? null,
         status: payload.status,
@@ -920,12 +1106,23 @@ app.patch(
     const goalId = routeParam(request.params.goalId)
     const stepId = routeParam(request.params.id)
     await requireGoal(userId, goalId)
-    await requireGoalStep(goalId, stepId)
 
     const payload = parseBody<GoalStepUpdate>(goalStepUpdateSchema, request.body)
+    if (payload.parentStepId) {
+      if (payload.parentStepId === stepId) {
+        throw new ResponseError(400, 'Step cannot be its own parent')
+      }
+      const parentStep = await requireGoalStep(goalId, payload.parentStepId)
+      if (parentStep.parent_step_id !== null) {
+        throw new ResponseError(400, 'Substeps cannot be nested more than one level')
+      }
+    }
+
     const update: Record<string, unknown> = {}
 
+    if (payload.parentStepId !== undefined) update.parent_step_id = payload.parentStepId
     if (payload.title !== undefined) update.title = payload.title
+    if (payload.description !== undefined) update.description = payload.description ?? null
     if (payload.startAt !== undefined) update.start_at = payload.startAt
     if (payload.endAt !== undefined) update.end_at = payload.endAt
     if (payload.status !== undefined) update.status = payload.status
@@ -937,10 +1134,14 @@ app.patch(
       .eq('id', stepId)
       .eq('goal_id', goalId)
       .select(goalStepColumns)
-      .single<DbGoalStep>()
+      .maybeSingle<DbGoalStep>()
 
     if (error) {
       throw error
+    }
+
+    if (!data) {
+      throw new ResponseError(404, 'Goal step not found')
     }
 
     response.json({ item: mapGoalStep(data) })
@@ -954,16 +1155,21 @@ app.delete(
     const goalId = routeParam(request.params.goalId)
     const stepId = routeParam(request.params.id)
     await requireGoal(userId, goalId)
-    await requireGoalStep(goalId, stepId)
 
-    const { error } = await supabase
+    const { data, error } = await supabase
       .from('goal_steps')
       .delete()
       .eq('id', stepId)
       .eq('goal_id', goalId)
+      .select('id')
+      .maybeSingle()
 
     if (error) {
       throw error
+    }
+
+    if (!data) {
+      throw new ResponseError(404, 'Goal step not found')
     }
 
     response.status(204).send()
@@ -986,6 +1192,11 @@ app.use((error: unknown, _request: Request, response: Response, _next: NextFunct
 
   if (error instanceof Error) {
     response.status(500).json({ error: error.message })
+    return
+  }
+
+  if (typeof error === 'object' && error !== null && 'message' in error && typeof (error as { message: unknown }).message === 'string') {
+    response.status(500).json({ error: (error as { message: string }).message })
     return
   }
 
