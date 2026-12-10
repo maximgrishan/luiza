@@ -1,14 +1,16 @@
 import { zodResolver } from '@hookform/resolvers/zod'
-import { projectPayloadSchema, plainTextFromHtml, type Project, type ProjectPayload } from '@luiza/shared'
+import { projectPayloadSchema, plainTextFromHtml, type Project, type ProjectPayload, type ProjectStatus } from '@luiza/shared'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Pencil, Plus, Trash2 } from 'lucide-react'
 import { useState } from 'react'
 import { Controller, useForm, useWatch } from 'react-hook-form'
 import { z } from 'zod'
 import { Select } from '../components/form-controls'
+import { InlineStatusSelect, type StatusOption } from '../components/inline-controls'
 import { RichTextEditor } from '../components/rich-text-editor'
 import {
   Button,
+  ConfirmDeleteDialog,
   EmptyState,
   Field,
   Input,
@@ -20,13 +22,12 @@ import {
   SheetContent,
   SheetHeader,
   SheetTitle,
-  StatusBadge,
 } from '../components/ui'
 import { api } from '../lib/api'
 import { formatProjectPayment, paymentTypeLabel, projectStatusLabel } from '../lib/labels'
 import { cn } from '../lib/utils'
 
-const palette = ['#A7F3D0', '#F9A8D4', '#FDBA74', '#C4B5FD', '#93C5FD', '#FDE68A']
+const palette = ['#F54900', '#009689', '#104E64', '#FFB900', '#FE9A00', '#AD46FF']
 
 const paymentTypeOptions = [
   { value: 'fixed', label: paymentTypeLabel.fixed },
@@ -34,16 +35,16 @@ const paymentTypeOptions = [
   { value: 'none', label: paymentTypeLabel.none },
 ]
 
-const projectStatusOptions = [
-  { value: 'active', label: projectStatusLabel.active },
-  { value: 'paused', label: projectStatusLabel.paused },
-  { value: 'completed', label: projectStatusLabel.completed },
-  { value: 'archived', label: projectStatusLabel.archived },
+const projectStatusOptions: StatusOption<ProjectStatus>[] = [
+  { value: 'active', label: projectStatusLabel.active, tone: 'green' },
+  { value: 'paused', label: projectStatusLabel.paused, tone: 'yellow' },
+  { value: 'completed', label: projectStatusLabel.completed, tone: 'gray' },
+  { value: 'archived', label: projectStatusLabel.archived, tone: 'gray' },
 ]
 
 const projectFormSchema = z
   .object({
-    name: z.string().trim().min(1),
+    name: z.string().trim().min(1, 'Введите название'),
     description: z.string().max(32000),
     paymentType: z.enum(['hourly', 'fixed', 'none']),
     hourlyRate: z.number().nullable(),
@@ -208,6 +209,7 @@ export const ProjectsPage = () => {
   const queryClient = useQueryClient()
   const [sheetProject, setSheetProject] = useState<Project | null>(null)
   const [isSheetOpen, setIsSheetOpen] = useState(false)
+  const [deleteProjectId, setDeleteProjectId] = useState<string | null>(null)
 
   const projectsQuery = useQuery({
     queryKey: ['projects', false],
@@ -216,21 +218,51 @@ export const ProjectsPage = () => {
 
   const createProject = useMutation({
     mutationFn: api.createProject,
-    onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: ['projects'] })
+    onSuccess: ({ item }) => {
+      queryClient.setQueryData<{ items: Project[] }>(['projects', item.status === 'archived'], (old) =>
+        old ? { items: [item, ...old.items] } : { items: [item] },
+      )
       setIsSheetOpen(false)
       setSheetProject(null)
+      void queryClient.invalidateQueries({ queryKey: ['projects'] })
     },
   })
 
   const updateProject = useMutation({
-    mutationFn: async ({ id, values }: { id: string; values: ProjectPayload }) => {
-      await api.updateProject(id, values)
-    },
-    onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: ['projects'] })
+    mutationFn: async ({ id, values }: { id: string; values: ProjectPayload }) => api.updateProject(id, values),
+    onSuccess: ({ item }) => {
+      queryClient.setQueryData<{ items: Project[] }>(['projects', false], (old) => {
+        if (!old) return old
+        if (item.status === 'archived') {
+          return { items: old.items.filter((project) => project.id !== item.id) }
+        }
+        return { items: old.items.map((project) => (project.id === item.id ? item : project)) }
+      })
       setIsSheetOpen(false)
       setSheetProject(null)
+      void queryClient.invalidateQueries({ queryKey: ['projects'] })
+    },
+  })
+
+  const patchProjectStatus = useMutation({
+    mutationFn: async ({ id, status }: { id: string; status: ProjectStatus }) => api.updateProject(id, { status }),
+    onMutate: async ({ id, status }) => {
+      await queryClient.cancelQueries({ queryKey: ['projects'] })
+      const snapshot = queryClient.getQueryData<{ items: Project[] }>(['projects', false])
+      queryClient.setQueryData<{ items: Project[] }>(['projects', false], (old) => {
+        if (!old) return old
+        if (status === 'archived') {
+          return { items: old.items.filter((project) => project.id !== id) }
+        }
+        return { items: old.items.map((project) => (project.id === id ? { ...project, status } : project)) }
+      })
+      return { snapshot }
+    },
+    onError: (_error, _variables, context) => {
+      if (context?.snapshot !== undefined) queryClient.setQueryData(['projects', false], context.snapshot)
+    },
+    onSettled: () => {
+      void queryClient.invalidateQueries({ queryKey: ['projects'] })
     },
   })
 
@@ -238,10 +270,21 @@ export const ProjectsPage = () => {
     mutationFn: async (id: string) => {
       await api.deleteProject(id)
     },
-    onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: ['projects'] })
+    onMutate: async (id) => {
+      await queryClient.cancelQueries({ queryKey: ['projects'] })
+      const snapshots = queryClient.getQueriesData<{ items: Project[] }>({ queryKey: ['projects'] })
+      queryClient.setQueriesData<{ items: Project[] }>({ queryKey: ['projects'] }, (old) =>
+        old ? { items: old.items.filter((project) => project.id !== id) } : old,
+      )
       setIsSheetOpen(false)
       setSheetProject(null)
+      return { snapshots }
+    },
+    onError: (_error, _id, context) => {
+      context?.snapshots.forEach(([key, data]) => queryClient.setQueryData(key, data))
+    },
+    onSettled: () => {
+      void queryClient.invalidateQueries({ queryKey: ['projects'] })
     },
   })
 
@@ -266,6 +309,18 @@ export const ProjectsPage = () => {
       <div className="px-5 py-4">
         {projectsQuery.isLoading ? (
           <LoadingBlock />
+        ) : projectsQuery.isError ? (
+          <div className="space-y-3">
+            <EmptyState
+              title="Не удалось загрузить проекты"
+              description={projectsQuery.error instanceof Error ? projectsQuery.error.message : 'Проверьте подключение к API и попробуйте ещё раз.'}
+            />
+            <div className="flex justify-center">
+              <Button variant="outline" onClick={() => void projectsQuery.refetch()}>
+                Повторить
+              </Button>
+            </div>
+          </div>
         ) : projects.length === 0 ? (
           <EmptyState title="Проектов пока нет" description="Создайте первый проект, чтобы привязывать к нему задачи и оплату." />
         ) : (
@@ -273,16 +328,24 @@ export const ProjectsPage = () => {
             <div className="divide-y divide-border">
               {projects.map((project) => (
                 <div key={project.id} className="grid h-9 grid-cols-[minmax(200px,1.5fr)_1fr_1fr_1fr_auto] items-center gap-3 px-3 text-xs">
-                  <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSheetProject(project)
+                      setIsSheetOpen(true)
+                    }}
+                    className="flex min-w-0 items-center gap-2 text-left transition-colors hover:text-foreground/75"
+                  >
                     <ProjectDot color={project.color} />
                     <span className="truncate">{project.name}</span>
-                  </div>
+                  </button>
                   <div className="text-muted-foreground">{formatProjectPayment(project)}</div>
                   <div className="truncate text-muted-foreground">{project.description ? plainTextFromHtml(project.description) : '—'}</div>
                   <div>
-                    <StatusBadge
-                      label={projectStatusLabel[project.status]}
-                      tone={project.status === 'active' ? 'green' : project.status === 'paused' ? 'yellow' : 'gray'}
+                    <InlineStatusSelect
+                      value={project.status}
+                      options={projectStatusOptions}
+                      onChange={(nextStatus) => patchProjectStatus.mutate({ id: project.id, status: nextStatus })}
                     />
                   </div>
                   <div className="flex justify-end gap-1">
@@ -298,11 +361,7 @@ export const ProjectsPage = () => {
                     </button>
                     <button
                       type="button"
-                      onClick={() => {
-                        if (window.confirm('Удалить проект?')) {
-                          void deleteProject.mutateAsync(project.id)
-                        }
-                      }}
+                      onClick={() => setDeleteProjectId(project.id)}
                       className="rounded-lg p-1.5 text-muted-foreground hover:bg-background"
                     >
                       <Trash2 className="h-4 w-4" />
@@ -330,19 +389,22 @@ export const ProjectsPage = () => {
 
             await createProject.mutateAsync(values)
           }}
-          onDelete={
-            sheetProject
-              ? async () => {
-                  if (window.confirm('Удалить проект?')) {
-                    await deleteProject.mutateAsync(sheetProject.id)
-                  }
-                }
-              : null
-          }
+          onDelete={sheetProject ? async () => setDeleteProjectId(sheetProject.id) : null}
         />
           </div>
         </SheetContent>
       </Sheet>
+      <ConfirmDeleteDialog
+        open={deleteProjectId !== null}
+        title="Удалить проект?"
+        description="Проект исчезнет из списка. Это действие нельзя отменить."
+        onOpenChange={(open) => {
+          if (!open) setDeleteProjectId(null)
+        }}
+        onConfirm={() => {
+          if (deleteProjectId) void deleteProject.mutateAsync(deleteProjectId)
+        }}
+      />
     </div>
   )
 }

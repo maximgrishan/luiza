@@ -135,6 +135,10 @@
   line-height: 1.5;
 }
 
+.rich-text-editor--inline .rich-text-editor__content {
+  min-height: 1.5rem;
+}
+
 .rich-text-editor__content p {
   margin: 0 0 0.5rem;
 }

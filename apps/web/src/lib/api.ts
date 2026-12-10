@@ -43,8 +43,10 @@ const request = async <T>(path: string, options: RequestOptions = {}, allowRefre
   })
 
   if (response.status === 401 && allowRefresh) {
-    const { data } = await supabase.auth.refreshSession()
-    if (data.session) {
+    cachedToken = null
+    cachedTokenExpiresAt = 0
+    const refreshedToken = await refreshAccessToken()
+    if (refreshedToken) {
       return request<T>(path, options, false)
     }
 
@@ -66,20 +68,54 @@ const request = async <T>(path: string, options: RequestOptions = {}, allowRefre
   return payload
 }
 
+let cachedToken: string | null = null
+let cachedTokenExpiresAt = 0
+let refreshInFlight: Promise<string | null> | null = null
+
+const setCachedSession = (session: { access_token: string; expires_at?: number } | null) => {
+  cachedToken = session?.access_token ?? null
+  cachedTokenExpiresAt = (session?.expires_at ?? 0) * 1000
+}
+
+supabase.auth.onAuthStateChange((_event, session) => {
+  setCachedSession(session)
+})
+
+const refreshAccessToken = async (): Promise<string | null> => {
+  if (refreshInFlight) {
+    return refreshInFlight
+  }
+
+  refreshInFlight = (async () => {
+    const { data } = await supabase.auth.refreshSession()
+    setCachedSession(data.session)
+    return data.session?.access_token ?? null
+  })().finally(() => {
+    refreshInFlight = null
+  })
+
+  return refreshInFlight
+}
+
 const getAccessToken = async () => {
+  if (cachedToken && cachedTokenExpiresAt - Date.now() > 60_000) {
+    return cachedToken
+  }
+
   const { data } = await supabase.auth.getSession()
   const session = data.session
   if (!session) {
+    setCachedSession(null)
     return null
   }
 
   const expiresAt = (session.expires_at ?? 0) * 1000
   if (expiresAt - Date.now() > 60_000) {
+    setCachedSession(session)
     return session.access_token
   }
 
-  const refreshed = await supabase.auth.refreshSession()
-  return refreshed.data.session?.access_token ?? null
+  return refreshAccessToken()
 }
 
 export const api = {
@@ -106,7 +142,9 @@ export const api = {
   getGoal: (id: string) => request<{ item: Goal }>(`/api/goals/${id}`),
   createGoal: (body: GoalPayload) => request<{ item: Goal }>('/api/goals', { method: 'POST', body }),
   updateGoal: (id: string, body: GoalUpdate) => request<{ item: Goal }>(`/api/goals/${id}`, { method: 'PATCH', body }),
-  deleteGoal: (id: string) => request<void>(`/api/goals/${id}`, { method: 'DELETE' }),
+  deleteGoal: (id: string, permanent = false) =>
+    request<void>(`/api/goals/${id}${permanent ? '?permanent=true' : ''}`, { method: 'DELETE' }),
+  restoreGoal: (id: string) => request<{ item: Goal }>(`/api/goals/${id}/restore`, { method: 'POST' }),
   listGoalSteps: (goalId: string) => request<{ items: GoalStep[] }>(`/api/goals/${goalId}/steps`),
   createGoalStep: (goalId: string, body: GoalStepPayload) =>
     request<{ item: GoalStep }>(`/api/goals/${goalId}/steps`, { method: 'POST', body }),

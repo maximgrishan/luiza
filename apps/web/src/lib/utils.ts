@@ -29,6 +29,20 @@ export const formatDateTimeLabel = (value: string | null | undefined) => formatD
 
 export const formatTaskDeadline = (value: string | null | undefined) => formatDateLabel(value, 'd MMMM')
 
+export const formatTaskDateRange = (startAt: string | null | undefined, endAt: string | null | undefined) => {
+  if (!startAt && !endAt) return null
+  if (startAt && endAt) {
+    const start = parseISO(startAt)
+    const end = parseISO(endAt)
+    if (isSameDay(start, end)) {
+      return format(start, 'd MMM', { locale: ru })
+    }
+    return `${format(start, 'd MMM', { locale: ru })} — ${format(end, 'd MMM', { locale: ru })}`
+  }
+  if (startAt) return format(parseISO(startAt), 'd MMM', { locale: ru })
+  return `до ${format(parseISO(endAt as string), 'd MMM', { locale: ru })}`
+}
+
 export const formatDateTimeInput = (value: string | null | undefined) => {
   if (!value) {
     return ''
@@ -51,7 +65,11 @@ export const toIsoDateTime = (value: string) => {
 
 export const today = () => new Date()
 
-export const getTaskGroupLabel = (startAt: string) => {
+export const getTaskGroupLabel = (startAt: string | null) => {
+  if (!startAt) {
+    return 'Без срока'
+  }
+
   const date = parseISO(startAt)
   const now = today()
 

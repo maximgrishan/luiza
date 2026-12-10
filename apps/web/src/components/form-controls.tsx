@@ -1,5 +1,6 @@
 import { format, parseISO, setHours, setMinutes } from 'date-fns'
 import { ru } from 'date-fns/locale'
+import { X } from 'lucide-react'
 import { useState, type ReactNode } from 'react'
 import { formatRangeDate } from '../lib/utils'
 import { Button } from './ui/button'
@@ -42,7 +43,7 @@ const formatPickerDateTime = (value?: string | null) => {
     return ''
   }
 
-  return `${format(date, 'd MMMM', { locale: ru })}, ${format(date, 'HH:mm')}`
+  return `${format(date, 'd MMM', { locale: ru })}, ${format(date, 'HH:mm')}`
 }
 
 const toDateOnlyValue = (date: Date) => formatRangeDate(date)
@@ -100,8 +101,22 @@ export const DatePicker = ({
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
-        <Button type="button" variant="outline" className="w-full justify-start font-normal">
-          {label || <span className="text-muted-foreground">{placeholder}</span>}
+        <Button type="button" variant="outline" className="w-full justify-start gap-1.5 font-normal">
+          <span className="truncate">{label || <span className="text-muted-foreground">{placeholder}</span>}</span>
+          {value ? (
+            <span
+              role="button"
+              aria-label="Очистить дату"
+              className="inline-flex size-4 shrink-0 items-center justify-center rounded-sm text-muted-foreground hover:text-foreground"
+              onPointerDown={(event) => {
+                event.preventDefault()
+                event.stopPropagation()
+                onChange('')
+              }}
+            >
+              <X className="size-3" />
+            </span>
+          ) : null}
         </Button>
       </PopoverTrigger>
       <PopoverContent className="w-auto p-0" align="start">
@@ -140,8 +155,22 @@ export const DateTimePicker = ({
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
-        <Button type="button" variant="outline" className="w-full justify-start font-normal">
-          {label || <span className="text-muted-foreground">{placeholder}</span>}
+        <Button type="button" variant="outline" className="w-full justify-start gap-1.5 font-normal">
+          <span className="truncate">{label || <span className="text-muted-foreground">{placeholder}</span>}</span>
+          {value ? (
+            <span
+              role="button"
+              aria-label="Очистить дату"
+              className="inline-flex size-4 shrink-0 items-center justify-center rounded-sm text-muted-foreground hover:text-foreground"
+              onPointerDown={(event) => {
+                event.preventDefault()
+                event.stopPropagation()
+                onChange('')
+              }}
+            >
+              <X className="size-3" />
+            </span>
+          ) : null}
         </Button>
       </PopoverTrigger>
       <PopoverContent className="w-auto p-0" align="start">

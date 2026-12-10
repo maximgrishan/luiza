@@ -13,6 +13,11 @@ const badgeVariants = cva(
           "bg-secondary text-secondary-foreground [a&]:hover:bg-secondary/90",
         destructive:
           "bg-destructive text-white focus-visible:ring-destructive/20 dark:bg-destructive/60 dark:focus-visible:ring-destructive/40 [a&]:hover:bg-destructive/90",
+        success:
+          "bg-chart-2/15 text-[color-mix(in_oklch,var(--chart-2)_70%,black)] dark:text-chart-2",
+        warning:
+          "bg-chart-4/35 text-[color-mix(in_oklch,var(--chart-5)_48%,black)] dark:text-chart-4",
+        info: "bg-chart-3/12 text-chart-3",
         outline:
           "border-border text-foreground [a&]:hover:bg-accent [a&]:hover:text-accent-foreground",
         ghost: "[a&]:hover:bg-accent [a&]:hover:text-accent-foreground",

@@ -43,11 +43,11 @@ const menuItemClass =
   'flex h-8 w-full items-center gap-2 rounded-md px-2 text-left text-sm outline-none hover:bg-sidebar-accent hover:text-sidebar-accent-foreground [&>svg]:size-4 [&>svg]:shrink-0'
 
 const badgeVariant = {
-  green: 'default',
+  green: 'success',
   gray: 'secondary',
-  yellow: 'secondary',
+  yellow: 'warning',
   red: 'destructive',
-  blue: 'outline',
+  blue: 'info',
 } as const
 
 export const AppShell = ({
@@ -171,12 +171,12 @@ export const PageHeader = ({
   actions?: ReactNode
   tabs?: ReactNode
 }) => (
-  <div className="flex flex-wrap items-center justify-between gap-3 border-b bg-background px-6 py-4">
-    <div className="flex flex-wrap items-center gap-3">
+  <div className="sticky top-0 z-20 flex h-16 shrink-0 items-center justify-between gap-3 border-b bg-background px-6">
+    <div className="flex min-w-0 items-center gap-3">
       <h1 className="text-lg font-semibold tracking-tight">{title}</h1>
       {tabs}
     </div>
-    {actions}
+    {actions ? <div className="flex shrink-0 items-center">{actions}</div> : null}
   </div>
 )
 
@@ -193,12 +193,14 @@ export const SectionGroup = ({
   title,
   action,
   children,
+  className,
 }: {
-  title: string
+  title: ReactNode
   action?: ReactNode
   children: ReactNode
+  className?: string
 }) => (
-  <Card className="gap-0 py-0">
+  <Card className={cn('gap-0 py-0', className)}>
     <CardHeader className="border-b py-4">
       <CardTitle>{title}</CardTitle>
       {action ? <CardAction>{action}</CardAction> : null}
@@ -208,7 +210,7 @@ export const SectionGroup = ({
 )
 
 export const LoadingBlock = () => (
-  <div className="space-y-2 p-6">
+  <div className="space-y-2 p-4">
     <Skeleton className="h-8 w-full" />
     <Skeleton className="h-8 w-full" />
     <Skeleton className="h-8 w-2/3" />
