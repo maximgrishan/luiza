@@ -20,5 +20,12 @@ export default defineConfig({
     fs: {
       allow: [monorepoRoot],
     },
+    proxy: {
+      '/api': 'http://localhost:3001',
+    },
+  },
+  build: {
+    outDir: path.resolve(monorepoRoot, 'dist'),
+    emptyOutDir: true,
   },
 })
