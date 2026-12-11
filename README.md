@@ -86,4 +86,24 @@ npx supabase db diff              # черновик SQL от текущей у�
    - API — `dist/api` (`node --disable-wasm-trap-handler index.js` или `pnpm start` внутри этой папки), на хосте нужны `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `PORT`, `CORS_ORIGIN`.
 5. Веб должен ходить на тот же origin с `/api` (как в dev через прокси) либо API должен быть доступен с правильным CORS.
 
+### CI/CD (GitHub Actions → SSH)
+
+Push в `main` / `master` или ручной запуск workflow **Deploy**. Сборка на GitHub, на сервер уходит только `dist/`. `.env` и `.htaccess` на хосте не трогаются.
+
+В GitHub → Settings → Secrets and variables → Actions добавьте:
+
+- `SSH_HOST` — хост из `ssh user@хост`
+- `SSH_USER` — пользователь cPanel (`gmglobal`)
+- `SSH_PRIVATE_KEY` — приватный ключ целиком (пара к ключу, который Authorize в cPanel)
+- `SSH_PORT` — необязательно, по умолчанию `22`
+
+Пути по умолчанию: `/home/gmglobal/luiza.gmglobal.by` и `.../api`. Другие можно задать Variables `REMOTE_WEB` и `REMOTE_API`.
+
+Локально после `pnpm build`:
+
+```bash
+export SSH_HOST=... SSH_USER=gmglobal
+./scripts/deploy-ssh.sh
+```
+
 Пользователей по-прежнему заводят в Dashboard: `Authentication → Users → Add user`.
