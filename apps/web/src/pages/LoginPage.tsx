@@ -1,7 +1,7 @@
 import { zodResolver } from '@hookform/resolvers/zod'
 import { authCredentialsSchema, type AuthCredentials } from '@luiza/shared'
 import { useForm } from 'react-hook-form'
-import { supabase } from '../lib/supabase'
+import { api } from '../lib/api'
 import { Button, Card, CardContent, Field, Input, LuizaLogo } from '../components/ui'
 
 export const LoginPage = ({ onSuccess }: { onSuccess: () => void }) => {
@@ -19,11 +19,11 @@ export const LoginPage = ({ onSuccess }: { onSuccess: () => void }) => {
   })
 
   const onSubmit = handleSubmit(async (values) => {
-    const { error } = await supabase.auth.signInWithPassword(values)
-
-    if (error) {
+    try {
+      await api.signIn(values)
+    } catch (error) {
       setError('root', {
-        message: error.message,
+        message: error instanceof Error ? error.message : 'Не удалось войти',
       })
       return
     }

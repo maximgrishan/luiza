@@ -837,6 +837,27 @@ app.post(
   }),
 )
 
+app.post(
+  '/api/auth/refresh',
+  asyncHandler(async (request, response) => {
+    const { refresh_token } = parseBody(z.object({ refresh_token: z.string().min(1) }), request.body)
+    const { data, error } = await supabase.auth.refreshSession({ refresh_token })
+
+    if (error || !data.session || !data.user) {
+      response.status(401).json({ error: error?.message ?? 'Unable to refresh' })
+      return
+    }
+
+    response.json({
+      session: data.session,
+      user: {
+        id: data.user.id,
+        email: data.user.email ?? '',
+      },
+    })
+  }),
+)
+
 app.use('/api', authMiddleware)
 
 app.get(
