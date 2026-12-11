@@ -1,17 +1,53 @@
 import { zodResolver } from '@hookform/resolvers/zod'
-import type { Project, Task, TaskStatus, TaskUpdate } from '@luiza/shared'
-import { plainTextFromHtml, taskPayloadSchema } from '@luiza/shared'
+import type { PaymentType, Project, Task, TaskPaymentStatus, TaskStatus, TaskTimeEntry, TaskUpdate } from '@luiza/shared'
+import { formatTaskCode, plainTextFromHtml, taskPayloadSchema } from '@luiza/shared'
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { differenceInCalendarDays } from 'date-fns'
-import type { LucideIcon } from 'lucide-react'
-import { Calendar, CheckCircle2, Circle, CircleDot, Clock3, FolderKanban, Pencil, Plus, Trash2, Wallet } from 'lucide-react'
-import { useMemo, useState, type ReactNode } from 'react'
+import {
+  ArrowLeft,
+  Banknote,
+  Calendar,
+  Check,
+  CheckCheck,
+  CheckCircle2,
+  ChevronRight,
+  Circle,
+  CircleDot,
+  Clock3,
+  Copy,
+  CornerDownRight,
+  FolderKanban,
+  Pause,
+  Pencil,
+  Play,
+  Plus,
+  Timer,
+  Trash2,
+  Wallet,
+} from 'lucide-react'
+import { Fragment, useEffect, useMemo, useState } from 'react'
 import { Controller, useForm, useWatch } from 'react-hook-form'
 import { useSearchParams } from 'react-router-dom'
 import { z } from 'zod'
-import { DateTimePicker, Select } from '../components/form-controls'
+import { DateTimePicker, SearchableSelect, Select } from '../components/form-controls'
+import { PropertyRow } from '../components/property-row'
 import { InlineEstimatePopover, InlineStatusSelect, type StatusOption } from '../components/inline-controls'
 import { RichTextEditor } from '../components/rich-text-editor'
+import {
+  TaskSubtasksSection,
+  TaskTimeSection,
+  TaskTopActionBar,
+  clearAllLocalTimerStarts,
+  clearLocalTimerStart,
+  computeTaskEarnedAmount,
+  formatDurationCompact,
+  isLocalTimerRunning,
+  formatDurationVerbose,
+  formatTimerClock,
+  getElapsedSecondsSnapshot,
+  registerLocalTimerStart,
+  useLiveElapsedSeconds,
+} from '../components/task-sheet-sections'
 import {
   Badge,
   Button,
@@ -31,29 +67,50 @@ import {
   TabsTrigger,
 } from '../components/ui'
 import { api } from '../lib/api'
-import { taskStatusLabel } from '../lib/labels'
+import {
+  currencyOptions,
+  formatMoney,
+  getCurrencySymbol,
+  paymentTypeLabel,
+  taskPaymentStatusLabel,
+  taskStatusLabel,
+} from '../lib/labels'
 import { cn, formatTaskDateRange, getTaskGroupLabel, groupBy, toIsoDateTime } from '../lib/utils'
 
-const taskTableColumnsWithPayment =
-  'grid-cols-[1.5rem_minmax(0,2fr)_minmax(120px,1fr)_minmax(100px,1fr)_minmax(72px,0.75fr)_minmax(96px,0.85fr)_auto]'
-const taskTableColumnsNoPayment = 'grid-cols-[1.5rem_minmax(0,2fr)_minmax(120px,1fr)_minmax(100px,1fr)_minmax(96px,0.85fr)_auto]'
+const taskTableColumns =
+  'grid-cols-[1.5rem_minmax(180px,1.7fr)_minmax(168px,1fr)_minmax(96px,0.75fr)_minmax(130px,0.9fr)_minmax(108px,0.75fr)_minmax(76px,0.55fr)_auto]'
+
+const paymentTypeOptions: { value: PaymentType; label: string }[] = [
+  { value: 'none', label: paymentTypeLabel.none },
+  { value: 'fixed', label: paymentTypeLabel.fixed },
+  { value: 'hourly', label: paymentTypeLabel.hourly },
+]
+
+const taskPaymentStatusOptions: StatusOption<TaskPaymentStatus>[] = [
+  { value: 'unpaid', label: taskPaymentStatusLabel.unpaid, tone: 'gray' },
+  { value: 'partial', label: taskPaymentStatusLabel.partial, tone: 'yellow' },
+  { value: 'paid', label: taskPaymentStatusLabel.paid, tone: 'green' },
+]
 
 const taskFormSchema = z
   .object({
     projectId: z.uuid('Выберите проект'),
+    parentTaskId: z.string().nullable().optional(),
     title: z.string().trim().min(1, 'Введите название'),
     description: z.string().max(32000, 'Описание слишком длинное').optional(),
     startAt: z.string(),
     endAt: z.string(),
-    plannedHours: z.number().int().min(0, 'Часы не могут быть отрицательными').max(24, 'Не больше 24 часов'),
+    plannedHours: z.number().int().min(0, 'Часы не могут быть отрицательными'),
     plannedMinutePart: z.number().int().min(0, 'Минуты не могут быть отрицательными').max(59, 'Минуты должны быть от 0 до 59'),
+    paymentType: z.enum(['none', 'fixed', 'hourly']),
+    paymentStatus: z.enum(['unpaid', 'partial', 'paid']),
+    paidAmount: z.number().nonnegative('Сумма не может быть отрицательной'),
+    currency: z.string().min(1),
     paymentAmount: z.number().nonnegative('Сумма не может быть отрицательной'),
+    hourlyRate: z.number().nonnegative('Ставка не может быть отрицательной').nullable(),
     status: z.enum(['todo', 'in_progress', 'done', 'cancelled']),
   })
   .superRefine((value, ctx) => {
-    if (value.plannedHours * 60 + value.plannedMinutePart > 1440) {
-      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['plannedMinutePart'], message: 'Не больше 24 часов' })
-    }
     if (value.startAt && value.endAt && new Date(value.endAt).getTime() < new Date(value.startAt).getTime()) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
@@ -61,16 +118,31 @@ const taskFormSchema = z
         message: 'Дата окончания должна быть позже даты начала',
       })
     }
+    if (value.paymentType === 'hourly' && (value.hourlyRate == null || Number.isNaN(value.hourlyRate))) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['hourlyRate'],
+        message: 'Укажите ставку в час',
+      })
+    }
   })
+
+type TaskFormValues = z.infer<typeof taskFormSchema>
 
 const toTaskPayload = (values: TaskFormValues) =>
   taskPayloadSchema.parse({
     projectId: values.projectId,
+    parentTaskId: values.parentTaskId ?? null,
     title: values.title,
     description: values.description && plainTextFromHtml(values.description) ? values.description : null,
     startAt: values.startAt ? toIsoDateTime(values.startAt) : null,
     endAt: values.endAt ? toIsoDateTime(values.endAt) : null,
-    paymentAmount: values.paymentAmount,
+    paymentType: values.paymentType,
+    paymentStatus: values.paymentType === 'none' ? 'unpaid' : values.paymentStatus,
+    paidAmount: values.paymentType !== 'none' && values.paymentStatus === 'partial' ? values.paidAmount : 0,
+    currency: values.currency,
+    paymentAmount: values.paymentType === 'fixed' ? values.paymentAmount : 0,
+    hourlyRate: values.paymentType === 'hourly' ? values.hourlyRate : null,
     plannedMinutes: values.plannedHours * 60 + values.plannedMinutePart || null,
     status: values.status,
   })
@@ -85,36 +157,6 @@ const formatDaySpan = (startAt: string, endAt: string) => {
   const word = mod10 === 1 && mod100 !== 11 ? 'день' : mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14) ? 'дня' : 'дней'
   return `${days} ${word}`
 }
-
-const PropertyRow = ({
-  icon: Icon,
-  label,
-  badge,
-  error,
-  children,
-}: {
-  icon: LucideIcon
-  label: string
-  badge?: ReactNode
-  error?: string
-  children: ReactNode
-}) => (
-  <div className="border-b border-border px-3 py-1.5 last:border-b-0">
-    <div className="flex min-h-8 items-center gap-3">
-      <Icon className="size-4 shrink-0 text-muted-foreground" />
-      <div className="flex w-28 shrink-0 flex-col items-start gap-1">
-        <span className="text-sm text-muted-foreground">{label}</span>
-        {badge}
-      </div>
-      <div className="flex min-w-0 flex-1 items-center gap-1.5 [&_button]:h-8 [&_button]:w-auto [&_button]:shrink-0 [&_button]:border-0 [&_button]:bg-transparent [&_button]:px-1.5 [&_button]:shadow-none">
-        {children}
-      </div>
-    </div>
-    {error ? <p className="mt-1 truncate pl-11 text-xs text-destructive">{error}</p> : null}
-  </div>
-)
-
-type TaskFormValues = z.infer<typeof taskFormSchema>
 
 const taskStatusTone: Record<TaskStatus, 'gray' | 'yellow' | 'green' | 'red'> = {
   todo: 'gray',
@@ -132,52 +174,112 @@ const taskStatusOptions: StatusOption<TaskStatus>[] = (Object.keys(taskStatusLab
 const TaskForm = ({
   projects,
   task,
+  defaultParentTaskId,
+  subtasks,
   onSubmit,
   onDelete,
+  onStatusChange,
+  onPaymentStatusChange,
+  onPaidAmountChange,
+  onStartTimer,
+  onStopTimer,
+  onAddLiveSubtask,
+  onToggleSubtask,
+  onOpenSubtask,
+  onDeleteSubtask,
+  onSyncTrackedSeconds,
 }: {
   projects: Project[]
   task: Task | null
-  onSubmit: (values: TaskFormValues) => Promise<void>
+  defaultParentTaskId: string | null
+  subtasks: Task[]
+  onSubmit: (values: TaskFormValues, draftSubtasks: string[]) => Promise<void>
   onDelete: (() => Promise<void>) | null
+  onStatusChange?: (nextStatus: TaskStatus) => void
+  onPaymentStatusChange?: (nextPaymentStatus: TaskPaymentStatus) => void
+  onPaidAmountChange?: (nextPaidAmount: number) => void
+  onStartTimer?: () => void
+  onStopTimer?: () => void
+  onAddLiveSubtask?: (title: string) => Promise<void>
+  onToggleSubtask?: (subtask: Task) => void
+  onOpenSubtask?: (subtask: Task) => void
+  onDeleteSubtask?: (subtaskId: string) => void
+  onSyncTrackedSeconds?: (exactTrackedSeconds: number) => void
 }) => {
+  const defaultProject = projects[0]
+  const [draftSubtasks, setDraftSubtasks] = useState<string[]>([])
+
   const {
     register,
     handleSubmit,
     control,
+    setValue,
     formState: { errors, isSubmitting },
   } = useForm<TaskFormValues>({
     resolver: zodResolver(taskFormSchema),
     defaultValues: task
       ? {
           projectId: task.projectId,
+          parentTaskId: task.parentTaskId,
           title: task.title,
           description: task.description ?? '',
           startAt: task.startAt ?? '',
           endAt: task.endAt ?? '',
           plannedHours: task.plannedMinutes ? Math.floor(task.plannedMinutes / 60) : 0,
           plannedMinutePart: task.plannedMinutes ? task.plannedMinutes % 60 : 0,
+          paymentType: task.paymentType,
+          paymentStatus: task.paymentStatus ?? 'unpaid',
+          paidAmount: task.paidAmount ?? 0,
+          currency: task.currency ?? 'USD',
           paymentAmount: task.paymentAmount,
+          hourlyRate: task.hourlyRate,
           status: task.status,
         }
       : {
-          projectId: projects[0]?.id ?? '',
+          projectId: defaultProject?.id ?? '',
+          parentTaskId: defaultParentTaskId,
           title: '',
           description: '',
           startAt: '',
           endAt: '',
           plannedHours: 0,
           plannedMinutePart: 0,
+          paymentType: defaultProject?.paymentType === 'hourly' ? 'hourly' : 'none',
+          paymentStatus: 'unpaid',
+          paidAmount: 0,
+          currency: defaultProject?.currency ?? 'USD',
           paymentAmount: 0,
+          hourlyRate: defaultProject?.paymentType === 'hourly' ? defaultProject.hourlyRate : null,
           status: 'todo',
         },
   })
 
-  const projectId = useWatch({ control, name: 'projectId' })
+  // Keep form status synced when task status is toggled externally (e.g. from table or top button)
+  useEffect(() => {
+    if (task) {
+      setValue('status', task.status)
+      setValue('paymentStatus', task.paymentStatus ?? 'unpaid')
+      setValue('paidAmount', task.paidAmount ?? 0)
+    }
+  }, [task?.status, task?.paymentStatus, task, setValue])
+
   const startAt = useWatch({ control, name: 'startAt' })
   const endAt = useWatch({ control, name: 'endAt' })
-  const selectedProject = projects.find((project) => project.id === projectId)
-  const showPayment = selectedProject?.paymentType !== 'none'
+  const watchedStatus = useWatch({ control, name: 'status' })
+  const paymentType = useWatch({ control, name: 'paymentType' })
+  const watchedPaymentStatus = useWatch({ control, name: 'paymentStatus' })
+  const currency = useWatch({ control, name: 'currency' })
+  const hourlyRate = useWatch({ control, name: 'hourlyRate' })
+  const paymentAmount = useWatch({ control, name: 'paymentAmount' })
   const daySpan = formatDaySpan(startAt, endAt)
+
+  const liveElapsed = useLiveElapsedSeconds(task?.id, task?.timerStartedAt)
+  const totalTrackedSeconds = (task?.trackedSeconds ?? 0) + liveElapsed
+  const liveHourlyEarned = paymentType === 'hourly' && hourlyRate ? (totalTrackedSeconds / 3600) * hourlyRate : 0
+  const currentEarned = paymentType === 'fixed' ? paymentAmount : paymentType === 'hourly' ? liveHourlyEarned : 0
+
+  const isSubtask = Boolean(task?.parentTaskId ?? defaultParentTaskId)
+  const doneSubtasksCount = subtasks.filter((item) => item.status === 'done').length
 
   const projectOptions = projects.map((project) => ({
     value: project.id,
@@ -187,67 +289,98 @@ const TaskForm = ({
 
   return (
     <form
-      className="space-y-5"
+      className="space-y-4"
       onSubmit={handleSubmit(async (values) => {
-        await onSubmit({
-          ...values,
-          paymentAmount: showPayment ? values.paymentAmount : 0,
-        })
+        await onSubmit(values, draftSubtasks)
       })}
     >
-      <div className="space-y-3">
+      {task && onStartTimer && onStopTimer ? (
+        <TaskTopActionBar
+          task={task}
+          isDone={watchedStatus === 'done'}
+          onToggleDone={() => {
+            const nextStatus: TaskStatus = watchedStatus === 'done' ? 'todo' : 'done'
+            setValue('status', nextStatus)
+            onStatusChange?.(nextStatus)
+          }}
+          onStartTimer={onStartTimer}
+          onStopTimer={onStopTimer}
+        />
+      ) : null}
+
+      <div className="space-y-1.5">
         <input
-          className="w-full border-0 bg-transparent px-0 text-base font-semibold tracking-tight outline-none placeholder:text-muted-foreground"
-          placeholder="Название задачи"
+          className="w-full border-0 bg-transparent px-0 text-2xl font-semibold tracking-tight outline-none placeholder:text-muted-foreground/70"
+          placeholder={isSubtask ? 'Название подзадачи' : 'Название задачи'}
           {...register('title')}
         />
         {errors.title?.message ? <p className="text-xs text-destructive">{errors.title.message}</p> : null}
-        <Controller
-          control={control}
-          name="description"
-          render={({ field }) => (
-            <RichTextEditor
-              value={field.value ?? ''}
-              onChange={field.onChange}
-              placeholder="Добавьте описание, список или заметки…"
-              autoFocus={false}
-            />
-          )}
-        />
-        {errors.description?.message ? <p className="text-xs text-destructive">{errors.description.message}</p> : null}
+
+        {task && ((!isSubtask && subtasks.length > 0) || totalTrackedSeconds > 0 || currentEarned > 0) ? (
+          <div className="flex flex-wrap items-center gap-3 pt-0.5 text-xs text-muted-foreground">
+            {!isSubtask && subtasks.length > 0 ? (
+              <span>
+                Подзадачи: {doneSubtasksCount}/{subtasks.length}
+              </span>
+            ) : null}
+            {totalTrackedSeconds > 0 ? (
+              <span className="inline-flex items-center gap-1 tabular-nums">
+                <Timer className="size-3.5" />
+                {formatDurationVerbose(totalTrackedSeconds)}
+              </span>
+            ) : null}
+            {currentEarned > 0 ? (
+              <span className="font-medium text-foreground">
+                К оплате: {formatMoney(currentEarned, currency)}
+              </span>
+            ) : null}
+          </div>
+        ) : null}
       </div>
-      <div className="overflow-hidden rounded-lg border">
-        <div className="border-b px-3 py-2 text-xs font-medium tracking-wide text-muted-foreground uppercase">Свойства</div>
+
+      <div className="space-y-0.5">
         <PropertyRow icon={FolderKanban} label="Проект" error={errors.projectId?.message}>
           <Controller
             control={control}
             name="projectId"
-            render={({ field }) => <Select value={field.value} onChange={field.onChange} options={projectOptions} placeholder="Выберите проект" />}
+            render={({ field }) => (
+              <SearchableSelect
+                value={field.value}
+                onChange={(nextProjectId) => {
+                  field.onChange(nextProjectId)
+                  if (!task) {
+                    const nextProject = projects.find((p) => p.id === nextProjectId)
+                    if (nextProject) {
+                      setValue('currency', nextProject.currency ?? 'USD')
+                      if (nextProject.paymentType === 'hourly' && paymentType === 'none') {
+                        setValue('paymentType', 'hourly')
+                        setValue('hourlyRate', nextProject.hourlyRate)
+                      }
+                    }
+                  }
+                }}
+                options={projectOptions}
+                placeholder="Выберите проект"
+                searchPlaceholder="Поиск по проекту…"
+                emptyText="Проекты не найдены"
+              />
+            )}
           />
         </PropertyRow>
-        <PropertyRow
-          icon={Calendar}
-          label="Дата"
-          badge={daySpan ? <Badge variant="secondary">{daySpan}</Badge> : null}
-          error={errors.startAt?.message ?? errors.endAt?.message}
-        >
-          <div className="flex min-w-0 flex-1 flex-col gap-1 py-0.5">
-            <div className="flex items-center gap-2">
-              <span className="w-12 shrink-0 text-xs text-muted-foreground">Начало</span>
-              <Controller
-                control={control}
-                name="startAt"
-                render={({ field }) => <DateTimePicker value={field.value} onChange={field.onChange} placeholder="Не указано" />}
-              />
-            </div>
-            <div className="flex items-center gap-2">
-              <span className="w-12 shrink-0 text-xs text-muted-foreground">Конец</span>
-              <Controller
-                control={control}
-                name="endAt"
-                render={({ field }) => <DateTimePicker value={field.value} onChange={field.onChange} placeholder="Не указано" />}
-              />
-            </div>
+        <PropertyRow icon={Calendar} label="Дата" error={errors.startAt?.message ?? errors.endAt?.message}>
+          <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1">
+            <Controller
+              control={control}
+              name="startAt"
+              render={({ field }) => <DateTimePicker value={field.value} onChange={field.onChange} placeholder="Начало" />}
+            />
+            <span className="text-muted-foreground">–</span>
+            <Controller
+              control={control}
+              name="endAt"
+              render={({ field }) => <DateTimePicker value={field.value} onChange={field.onChange} placeholder="Конец" />}
+            />
+            {daySpan ? <Badge variant="secondary" className="ml-1">{daySpan}</Badge> : null}
           </div>
         </PropertyRow>
         <PropertyRow icon={Clock3} label="Оценка времени" error={errors.plannedHours?.message ?? errors.plannedMinutePart?.message}>
@@ -258,9 +391,9 @@ const TaskForm = ({
               <Input
                 type="number"
                 min={0}
-                max={24}
-                className="h-8 w-16"
-                value={field.value}
+                placeholder="0"
+                className="h-8 w-20"
+                value={field.value === 0 ? '' : field.value}
                 onChange={(event) => field.onChange(event.target.value === '' ? 0 : Number(event.target.value))}
               />
             )}
@@ -274,8 +407,9 @@ const TaskForm = ({
                 type="number"
                 min={0}
                 max={59}
-                className="h-8 w-16"
-                value={field.value}
+                placeholder="0"
+                className="h-8 w-20"
+                value={field.value === 0 ? '' : field.value}
                 onChange={(event) => field.onChange(event.target.value === '' ? 0 : Number(event.target.value))}
               />
             )}
@@ -286,22 +420,214 @@ const TaskForm = ({
           <Controller
             control={control}
             name="status"
-            render={({ field }) => <Select value={field.value} onChange={field.onChange} options={taskStatusOptions} />}
+            render={({ field }) => (
+              <Select
+                value={field.value}
+                onChange={(nextValue) => {
+                  const nextStatus = nextValue as TaskStatus
+                  field.onChange(nextStatus)
+                  if (task) {
+                    onStatusChange?.(nextStatus)
+                  }
+                }}
+                options={taskStatusOptions}
+              />
+            )}
           />
         </PropertyRow>
-        {showPayment ? (
-          <PropertyRow icon={Wallet} label="Стоимость" error={errors.paymentAmount?.message}>
-            <Input className="h-8 w-28" type="number" min="0" step="0.01" {...register('paymentAmount', { valueAsNumber: true })} />
-            <span className="text-sm text-muted-foreground">₽</span>
-          </PropertyRow>
+        <PropertyRow icon={Banknote} label="Оплата" error={errors.paymentType?.message}>
+          <Controller
+            control={control}
+            name="paymentType"
+            render={({ field }) => <Select value={field.value} onChange={field.onChange} options={paymentTypeOptions} />}
+          />
+        </PropertyRow>
+        {paymentType === 'fixed' ? (
+          <>
+            <PropertyRow icon={Wallet} label="Стоимость" error={errors.paymentAmount?.message}>
+              <Controller
+                control={control}
+                name="paymentAmount"
+                render={({ field }) => (
+                  <Input
+                    className="h-8 w-28"
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    placeholder="0"
+                    value={field.value === 0 ? '' : field.value}
+                    onChange={(event) => field.onChange(event.target.value === '' ? 0 : Number(event.target.value))}
+                  />
+                )}
+              />
+              <Controller
+                control={control}
+                name="currency"
+                render={({ field }) => <Select value={field.value} onChange={field.onChange} options={currencyOptions} />}
+              />
+            </PropertyRow>
+            <PropertyRow icon={CheckCheck} label="Расчёт" error={errors.paymentStatus?.message}>
+              <Controller
+                control={control}
+                name="paymentStatus"
+                render={({ field }) => (
+                  <Select
+                    value={field.value}
+                    onChange={(nextValue) => {
+                      const nextPaymentStatus = nextValue as TaskPaymentStatus
+                      field.onChange(nextPaymentStatus)
+                      if (task) {
+                        onPaymentStatusChange?.(nextPaymentStatus)
+                      }
+                    }}
+                    options={taskPaymentStatusOptions}
+                  />
+                )}
+              />
+            </PropertyRow>
+            {watchedPaymentStatus === 'partial' ? (
+              <PropertyRow icon={Wallet} label="Оплачено" error={errors.paidAmount?.message}>
+                <Controller
+                  control={control}
+                  name="paidAmount"
+                  render={({ field }) => (
+                    <Input
+                      className="h-8 w-28"
+                      type="number"
+                      min="0"
+                      step="0.01"
+                      placeholder="0"
+                      value={field.value === 0 ? '' : field.value}
+                      onChange={(event) => field.onChange(event.target.value === '' ? 0 : Number(event.target.value))}
+                      onBlur={() => {
+                        if (task) onPaidAmountChange?.(field.value)
+                      }}
+                    />
+                  )}
+                />
+                <span className="text-sm text-muted-foreground">{getCurrencySymbol(currency)}</span>
+              </PropertyRow>
+            ) : null}
+          </>
+        ) : paymentType === 'hourly' ? (
+          <>
+            <PropertyRow icon={Wallet} label="Ставка в час" error={errors.hourlyRate?.message}>
+              <Controller
+                control={control}
+                name="hourlyRate"
+                render={({ field }) => (
+                  <Input
+                    className="h-8 w-24"
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    placeholder="0"
+                    value={field.value == null || field.value === 0 ? '' : field.value}
+                    onChange={(event) => field.onChange(event.target.value === '' ? null : Number(event.target.value))}
+                  />
+                )}
+              />
+              <Controller
+                control={control}
+                name="currency"
+                render={({ field }) => <Select value={field.value} onChange={field.onChange} options={currencyOptions} />}
+              />
+              <span className="text-xs text-muted-foreground">/ ч</span>
+              {hourlyRate && totalTrackedSeconds > 0 ? (
+                <Badge variant="secondary" className="ml-1 tabular-nums">
+                  {formatMoney(liveHourlyEarned, currency)}
+                </Badge>
+              ) : null}
+            </PropertyRow>
+            <PropertyRow icon={CheckCheck} label="Расчёт" error={errors.paymentStatus?.message}>
+              <Controller
+                control={control}
+                name="paymentStatus"
+                render={({ field }) => (
+                  <Select
+                    value={field.value}
+                    onChange={(nextValue) => {
+                      const nextPaymentStatus = nextValue as TaskPaymentStatus
+                      field.onChange(nextPaymentStatus)
+                      if (task) {
+                        onPaymentStatusChange?.(nextPaymentStatus)
+                      }
+                    }}
+                    options={taskPaymentStatusOptions}
+                  />
+                )}
+              />
+            </PropertyRow>
+            {watchedPaymentStatus === 'partial' ? (
+              <PropertyRow icon={Wallet} label="Оплачено" error={errors.paidAmount?.message}>
+                <Controller
+                  control={control}
+                  name="paidAmount"
+                  render={({ field }) => (
+                    <Input
+                      className="h-8 w-28"
+                      type="number"
+                      min="0"
+                      step="0.01"
+                      placeholder="0"
+                      value={field.value === 0 ? '' : field.value}
+                      onChange={(event) => field.onChange(event.target.value === '' ? 0 : Number(event.target.value))}
+                      onBlur={() => {
+                        if (task) onPaidAmountChange?.(field.value)
+                      }}
+                    />
+                  )}
+                />
+                <span className="text-sm text-muted-foreground">{getCurrencySymbol(currency)}</span>
+              </PropertyRow>
+            ) : null}
+          </>
         ) : null}
       </div>
-      <div className="flex items-center justify-between pt-2">
+
+      <div className="border-t border-border pt-4">
+        <Controller
+          control={control}
+          name="description"
+          render={({ field }) => (
+            <RichTextEditor
+              value={field.value ?? ''}
+              onChange={field.onChange}
+              placeholder="Добавьте описание, список или заметки…"
+              autoFocus={false}
+            />
+          )}
+        />
+        {errors.description?.message ? <p className="mt-1 text-xs text-destructive">{errors.description.message}</p> : null}
+      </div>
+
+      {!isSubtask ? (
+        <TaskSubtasksSection
+          subtasks={subtasks}
+          draftSubtasks={draftSubtasks}
+          isNewTask={!task}
+          onAddSubtask={async (subTitle) => {
+            if (!task) {
+              setDraftSubtasks((prev) => [...prev, subTitle])
+              return
+            }
+            await onAddLiveSubtask?.(subTitle)
+          }}
+          onToggleSubtask={onToggleSubtask}
+          onOpenSubtask={onOpenSubtask}
+          onDeleteSubtask={onDeleteSubtask}
+          onRemoveDraftSubtask={(index) => setDraftSubtasks((prev) => prev.filter((_, i) => i !== index))}
+        />
+      ) : null}
+
+      {task && onSyncTrackedSeconds ? <TaskTimeSection task={task} onSyncTrackedSeconds={onSyncTrackedSeconds} /> : null}
+
+      <div className="flex items-center justify-between border-t border-border pt-3">
         <div>
           {onDelete ? (
             <Button
               type="button"
-              variant="ghost"
+              variant="secondary"
               onClick={() => {
                 void onDelete()
               }}
@@ -310,75 +636,206 @@ const TaskForm = ({
             </Button>
           ) : null}
         </div>
-        <Button type="submit" disabled={isSubmitting || projects.length === 0}>
-          {task ? 'Сохранить' : 'Создать задачу'}
+        <Button type="submit" disabled={projects.length === 0} loading={isSubmitting}>
+          {task ? 'Сохранить' : isSubtask ? 'Создать подзадачу' : 'Создать задачу'}
         </Button>
       </div>
     </form>
   )
 }
 
+const CopyTaskCodeButton = ({ code, className }: { code: string; className?: string }) => {
+  const [copied, setCopied] = useState(false)
+
+  const handleCopy = async () => {
+    try {
+      await navigator.clipboard.writeText(code)
+      setCopied(true)
+      window.setTimeout(() => setCopied(false), 1500)
+    } catch {
+      // ignore clipboard errors
+    }
+  }
+
+  return (
+    <button
+      type="button"
+      onClick={(e) => {
+        e.stopPropagation()
+        void handleCopy()
+      }}
+      title={copied ? 'Скопировано' : `Скопировать ${code}`}
+      className={cn(
+        'inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-mono text-xs text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground',
+        className,
+      )}
+    >
+      <span className="tabular-nums">{code}</span>
+      {copied ? <Check className="size-3 shrink-0 text-chart-2" /> : <Copy className="size-3 shrink-0 opacity-60" />}
+    </button>
+  )
+}
+
+const TaskRowTimerChip = ({
+  task,
+  onStart,
+  onStop,
+}: {
+  task: Task
+  onStart: (taskId: string) => void
+  onStop: (taskId: string) => void
+}) => {
+  const elapsed = useLiveElapsedSeconds(task.id, task.timerStartedAt)
+  const isRunning = Boolean(task.timerStartedAt) || isLocalTimerRunning(task.id)
+  const totalSeconds = task.trackedSeconds + elapsed
+
+  if (isRunning) {
+    return (
+      <button
+        type="button"
+        onClick={(e) => {
+          e.stopPropagation()
+          onStop(task.id)
+        }}
+        title="Поставить таймер на паузу"
+        className="inline-flex h-6 items-center gap-1 rounded-full bg-chart-4/35 px-2 text-[12px] leading-none font-medium tabular-nums text-[color-mix(in_oklch,var(--chart-5)_48%,black)] transition-colors hover:bg-chart-4/45 dark:text-chart-4"
+      >
+        <Pause className="size-3 shrink-0 fill-current" />
+        <span>{formatTimerClock(elapsed)}</span>
+      </button>
+    )
+  }
+
+  return (
+    <button
+      type="button"
+      onClick={(e) => {
+        e.stopPropagation()
+        onStart(task.id)
+      }}
+      title="Запустить трекер времени"
+      className={cn(
+        'inline-flex h-6 items-center gap-1 rounded-md px-1.5 text-[12px] leading-none tabular-nums text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground',
+        totalSeconds === 0 && 'opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100',
+      )}
+    >
+      <Play className="size-3 shrink-0 fill-current" />
+      <span>{totalSeconds > 0 ? formatDurationCompact(totalSeconds) : 'Старт'}</span>
+    </button>
+  )
+}
+
+const TaskPaymentCell = ({
+  task,
+  onPaymentStatusChange,
+}: {
+  task: Task
+  onPaymentStatusChange: (taskId: string, nextPaymentStatus: TaskPaymentStatus) => void
+}) => {
+  const elapsed = useLiveElapsedSeconds(task.id, task.timerStartedAt)
+  const earned = computeTaskEarnedAmount(task, elapsed)
+  const symbol = getCurrencySymbol(task.currency)
+
+  if (task.paymentType === 'none') {
+    return <div />
+  }
+
+  return (
+    <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 tabular-nums">
+      <span className={cn('truncate font-medium', earned > 0 ? 'text-foreground' : 'text-muted-foreground')}>
+        {formatMoney(earned, task.currency)}
+      </span>
+      <InlineStatusSelect
+        value={task.paymentStatus ?? 'unpaid'}
+        options={taskPaymentStatusOptions}
+        onChange={(nextPaymentStatus) => onPaymentStatusChange(task.id, nextPaymentStatus)}
+      />
+      {task.paymentStatus === 'partial' ? (
+        <span className="w-full text-[11px] text-muted-foreground">
+          оплачено {formatMoney(task.paidAmount ?? 0, task.currency)}
+        </span>
+      ) : task.paymentType === 'hourly' ? (
+        <span className="w-full truncate text-[11px] text-muted-foreground">
+          {(task.hourlyRate ?? 0).toLocaleString('ru-RU')} {symbol}/ч
+        </span>
+      ) : null}
+    </div>
+  )
+}
+
 const TaskTable = ({
   tasks,
+  subtasksByParentId,
   projectMap,
-  showPaymentColumn,
   onToggle,
   onStatusChange,
+  onPaymentStatusChange,
   onEstimateChange,
+  onStartTimer,
+  onStopTimer,
+  onAddSubtaskClick,
   onEdit,
   onDelete,
 }: {
   tasks: Task[]
+  subtasksByParentId: Map<string, Task[]>
   projectMap: Map<string, Project>
-  showPaymentColumn: boolean
   onToggle: (task: Task) => void
   onStatusChange: (taskId: string, nextStatus: TaskStatus) => void
+  onPaymentStatusChange: (taskId: string, nextPaymentStatus: TaskPaymentStatus) => void
   onEstimateChange: (taskId: string, nextMinutes: number | null) => void
+  onStartTimer: (taskId: string) => void
+  onStopTimer: (taskId: string) => void
+  onAddSubtaskClick: (parentTask: Task) => void
   onEdit: (task: Task) => void
-  onDelete: (taskId: string) => void
+  onDelete: (taskId: string, hasSubtasks?: boolean) => void
 }) => {
-  const columns = showPaymentColumn ? taskTableColumnsWithPayment : taskTableColumnsNoPayment
+  const renderRow = (task: Task, isSubtask: boolean) => {
+    const project = projectMap.get(task.projectId)
+    const dateRange = formatTaskDateRange(task.startAt, task.endAt)
+    const subtasks = isSubtask ? [] : (subtasksByParentId.get(task.id) ?? [])
+    const doneSubtasks = subtasks.filter((s) => s.status === 'done').length
 
-  return (
-    <div className={cn('grid gap-x-4 px-5', columns)}>
-      <div className="col-span-full grid grid-cols-subgrid items-center border-b border-border py-2.5 text-[11px] font-medium uppercase text-muted-foreground">
-        <span />
-        <span>Наименование</span>
-        <span>Срок</span>
-        <span>Проект</span>
-        {showPaymentColumn ? <span>Оплата</span> : null}
-        <span>Статус</span>
-        <span />
-      </div>
-      {tasks.map((task) => {
-        const project = projectMap.get(task.projectId)
-        const showPayment = project?.paymentType !== 'none'
-        const dateRange = formatTaskDateRange(task.startAt, task.endAt)
+    return (
+      <div
+        key={task.id}
+        className={cn(
+          'group col-span-full grid grid-cols-subgrid items-center gap-y-0.5 border-b border-border py-2.5 text-[13px] last:border-b-0',
+          isSubtask && 'bg-muted/20 text-[12.5px]',
+        )}
+      >
+        <button
+          type="button"
+          onClick={() => onToggle(task)}
+          className={cn('flex h-4 w-4 items-center justify-center text-muted-foreground', isSubtask && 'ml-5')}
+        >
+          {task.status === 'done' ? <CheckCircle2 className="h-4 w-4 text-primary" /> : <Circle className="h-4 w-4" />}
+        </button>
 
-        return (
-          <div
-            key={task.id}
-            className="group col-span-full grid grid-cols-subgrid items-center gap-y-0.5 border-b border-border py-2.5 text-[13px] last:border-b-0"
+        <div className={cn('flex min-w-0 items-center gap-1.5', isSubtask && 'pl-4')}>
+          {isSubtask ? <CornerDownRight className="size-3.5 shrink-0 text-muted-foreground/70" /> : null}
+          <button
+            type="button"
+            onClick={() => onEdit(task)}
+            className={cn(
+              'min-w-0 truncate text-left transition-colors hover:text-foreground/75',
+              !isSubtask && 'font-medium',
+              task.status === 'done' && 'text-muted-foreground line-through',
+            )}
           >
-            <button
-              type="button"
-              onClick={() => onToggle(task)}
-              className="flex h-4 w-4 items-center justify-center text-muted-foreground"
-            >
-              {task.status === 'done' ? <CheckCircle2 className="h-4 w-4 text-primary" /> : <Circle className="h-4 w-4" />}
-            </button>
-            <button
-              type="button"
-              onClick={() => onEdit(task)}
-              className={cn(
-                'min-w-0 truncate text-left transition-colors hover:text-foreground/75',
-                task.status === 'done' && 'text-muted-foreground line-through',
-              )}
-            >
-              {task.title}
-            </button>
-            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[12px] text-muted-foreground">
-              {dateRange ? <span className="whitespace-nowrap">{dateRange}</span> : null}
+            {task.title}
+          </button>
+          {!isSubtask && subtasks.length > 0 ? (
+            <span className="shrink-0 rounded-md bg-muted px-1.5 py-0.5 text-[11px] text-muted-foreground">
+              {doneSubtasks}/{subtasks.length}
+            </span>
+          ) : null}
+        </div>
+
+        <div className="space-y-0.5 text-[12px] text-muted-foreground">
+          {dateRange ? <div className="whitespace-nowrap">{dateRange}</div> : null}
+          <div className="grid grid-cols-[68px_minmax(0,1fr)] items-center gap-1.5">
+            <div className="min-w-0">
               <InlineEstimatePopover
                 minutes={task.plannedMinutes}
                 placeholder="+ Оценка"
@@ -389,41 +846,86 @@ const TaskTable = ({
                 onSave={(nextMinutes) => onEstimateChange(task.id, nextMinutes)}
               />
             </div>
-            <div className="flex min-w-0 items-center gap-2 text-muted-foreground">
-              {project ? <ProjectDot color={project.color} /> : null}
-              <span className="truncate">{project?.name ?? '—'}</span>
-            </div>
-            {showPaymentColumn ? (
-              <div className="text-muted-foreground">
-                {showPayment ? `${task.paymentAmount.toLocaleString('ru-RU')} ₽` : null}
-              </div>
-            ) : null}
-            <div>
-              <InlineStatusSelect
-                value={task.status}
-                options={taskStatusOptions}
-                onChange={(nextStatus) => onStatusChange(task.id, nextStatus)}
-              />
-            </div>
-            <div className="flex items-center justify-end gap-1">
-              <button
-                type="button"
-                onClick={() => onEdit(task)}
-                className="rounded-lg p-1.5 text-muted-foreground hover:bg-background"
-              >
-                <Pencil className="h-4 w-4" />
-              </button>
-              <button
-                type="button"
-                onClick={() => onDelete(task.id)}
-                className="rounded-lg p-1.5 text-muted-foreground hover:bg-background"
-              >
-                <Trash2 className="h-4 w-4" />
-              </button>
+            <div className="min-w-0">
+              <TaskRowTimerChip task={task} onStart={onStartTimer} onStop={onStopTimer} />
             </div>
           </div>
-        )
-      })}
+        </div>
+
+        <div className="flex min-w-0 items-center gap-2 text-muted-foreground">
+          {project ? <ProjectDot color={project.color} /> : null}
+          <span className="truncate">{project?.name ?? '—'}</span>
+        </div>
+
+        <TaskPaymentCell task={task} onPaymentStatusChange={onPaymentStatusChange} />
+
+        <div>
+          <InlineStatusSelect
+            value={task.status}
+            options={taskStatusOptions}
+            onChange={(nextStatus) => onStatusChange(task.id, nextStatus)}
+          />
+        </div>
+
+        <div className="min-w-0">
+          <CopyTaskCodeButton code={formatTaskCode(task, project)} className="-ml-1.5" />
+        </div>
+
+        <div className="flex items-center justify-end gap-0.5">
+          {!isSubtask ? (
+            <button
+              type="button"
+              title="Добавить подзадачу"
+              onClick={() => onAddSubtaskClick(task)}
+              className="rounded-lg p-1.5 text-muted-foreground hover:bg-background hover:text-foreground"
+            >
+              <Plus className="h-4 w-4" />
+            </button>
+          ) : null}
+          <button
+            type="button"
+            title="Редактировать"
+            onClick={() => onEdit(task)}
+            className="rounded-lg p-1.5 text-muted-foreground hover:bg-background"
+          >
+            <Pencil className="h-4 w-4" />
+          </button>
+          <button
+            type="button"
+            title="Удалить"
+            onClick={() => onDelete(task.id, subtasks.length > 0)}
+            className="rounded-lg p-1.5 text-muted-foreground hover:bg-background"
+          >
+            <Trash2 className="h-4 w-4" />
+          </button>
+        </div>
+      </div>
+    )
+  }
+
+  return (
+    <div className="overflow-x-auto">
+      <div className={cn('grid min-w-[800px] gap-x-4 px-5', taskTableColumns)}>
+        <div className="col-span-full grid grid-cols-subgrid items-center border-b border-border py-2.5 text-[11px] font-medium uppercase text-muted-foreground">
+          <span />
+          <span>Наименование</span>
+          <span>Срок и время</span>
+          <span>Проект</span>
+          <span>Оплата</span>
+          <span>Статус</span>
+          <span>Номер</span>
+          <span />
+        </div>
+        {tasks.map((task) => {
+          const subtasks = subtasksByParentId.get(task.id) ?? []
+          return (
+            <Fragment key={task.id}>
+              {renderRow(task, false)}
+              {subtasks.map((subtask) => renderRow(subtask, true))}
+            </Fragment>
+          )
+        })}
+      </div>
     </div>
   )
 }
@@ -432,9 +934,10 @@ export const TasksPage = () => {
   const queryClient = useQueryClient()
   const [searchParams, setSearchParams] = useSearchParams()
   const [statusTab, setStatusTab] = useState<'all' | 'active' | 'done'>('all')
-  const [sheetTask, setSheetTask] = useState<Task | null>(null)
+  const [sheetTaskId, setSheetTaskId] = useState<string | null>(null)
+  const [newSubtaskParentId, setNewSubtaskParentId] = useState<string | null>(null)
   const [isSheetOpen, setIsSheetOpen] = useState(false)
-  const [deleteTaskId, setDeleteTaskId] = useState<string | null>(null)
+  const [pendingDelete, setPendingDelete] = useState<{ id: string; hasSubtasks?: boolean } | null>(null)
 
   const projectId = searchParams.get('projectId') ?? ''
 
@@ -444,37 +947,93 @@ export const TasksPage = () => {
   })
 
   const tasksQuery = useQuery({
-    queryKey: ['tasks', projectId, statusTab],
+    queryKey: ['tasks', projectId],
     queryFn: () => {
       const query = new URLSearchParams()
       if (projectId) query.set('projectId', projectId)
-      if (statusTab === 'active') query.set('status', 'in_progress')
-      if (statusTab === 'done') query.set('status', 'done')
       return api.listTasks(query)
     },
     placeholderData: keepPreviousData,
   })
 
+  const allTasks = tasksQuery.data?.items ?? []
+  const sheetTask = useMemo(
+    () => (sheetTaskId ? (allTasks.find((item) => item.id === sheetTaskId) ?? null) : null),
+    [allTasks, sheetTaskId],
+  )
+  const parentOfSheetTask = useMemo(
+    () => (sheetTask?.parentTaskId ? (allTasks.find((item) => item.id === sheetTask.parentTaskId) ?? null) : null),
+    [allTasks, sheetTask?.parentTaskId],
+  )
+
+  const updateTasksCache = (updater: (items: Task[]) => Task[]) => {
+    queryClient.setQueriesData<{ items: Task[] }>({ queryKey: ['tasks'] }, (old) => {
+      if (!old) return old
+      return { items: updater(old.items) }
+    })
+  }
+
   const createTask = useMutation({
-    mutationFn: async (values: TaskFormValues) => {
+    mutationFn: async ({ values, draftSubtasks }: { values: TaskFormValues; draftSubtasks: string[] }) => {
       const payload = toTaskPayload(values)
-      return api.createTask(payload)
+      const created = await api.createTask(payload)
+      const createdSubtasks: Task[] = []
+      for (const subTitle of draftSubtasks) {
+        const sub = await api.createTask(
+          taskPayloadSchema.parse({
+            projectId: created.item.projectId,
+            parentTaskId: created.item.id,
+            title: subTitle,
+            description: null,
+            startAt: null,
+            endAt: null,
+            paymentType: 'none',
+            currency: created.item.currency,
+            paymentAmount: 0,
+            hourlyRate: null,
+            plannedMinutes: null,
+            status: 'todo',
+          }),
+        )
+        createdSubtasks.push(sub.item)
+      }
+      return { item: created.item, createdSubtasks }
     },
-    onSuccess: ({ item }) => {
-      queryClient.setQueryData<{ items: Task[] }>(['tasks', projectId, statusTab], (old) => {
-        if (!old) return { items: [item] }
-        const matchesProject = !projectId || item.projectId === projectId
-        const matchesTab =
-          statusTab === 'all'
-            ? item.status !== 'cancelled'
-            : statusTab === 'active'
-              ? item.status === 'in_progress'
-              : item.status === 'done'
-        if (!matchesProject || !matchesTab) return old
-        return { items: [...old.items, item] }
+    onSuccess: ({ item, createdSubtasks }) => {
+      queryClient.setQueryData<{ items: Task[] }>(['tasks', projectId], (old) => {
+        const additions = [item, ...createdSubtasks]
+        if (!old) return { items: additions }
+        if (projectId && item.projectId !== projectId) return old
+        return { items: [...old.items, ...additions] }
       })
       setIsSheetOpen(false)
-      setSheetTask(null)
+      setSheetTaskId(null)
+      setNewSubtaskParentId(null)
+      void queryClient.invalidateQueries({ queryKey: ['tasks'] })
+    },
+  })
+
+  const createQuickSubtask = useMutation({
+    mutationFn: async ({ parentTask, title }: { parentTask: Task; title: string }) => {
+      return api.createTask(
+        taskPayloadSchema.parse({
+          projectId: parentTask.projectId,
+          parentTaskId: parentTask.id,
+          title,
+          description: null,
+          startAt: null,
+          endAt: null,
+          paymentType: 'none',
+          currency: parentTask.currency,
+          paymentAmount: 0,
+          hourlyRate: null,
+          plannedMinutes: null,
+          status: 'todo',
+        }),
+      )
+    },
+    onSuccess: ({ item }) => {
+      updateTasksCache((items) => [...items, item])
       void queryClient.invalidateQueries({ queryKey: ['tasks'] })
     },
   })
@@ -482,16 +1041,12 @@ export const TasksPage = () => {
   const updateTask = useMutation({
     mutationFn: async ({ id, values }: { id: string; values: TaskFormValues }) => api.updateTask(id, toTaskPayload(values)),
     onSuccess: ({ item }) => {
-      queryClient.setQueriesData<{ items: Task[] }>({ queryKey: ['tasks'] }, (old) => {
-        if (!old) return old
-        return {
-          items: old.items
-            .map((task) => (task.id === item.id ? item : task))
-            .filter((task) => task.status !== 'cancelled'),
-        }
-      })
+      updateTasksCache((items) =>
+        items.map((task) => (task.id === item.id ? item : task)).filter((task) => task.status !== 'cancelled'),
+      )
       setIsSheetOpen(false)
-      setSheetTask(null)
+      setSheetTaskId(null)
+      setNewSubtaskParentId(null)
       void queryClient.invalidateQueries({ queryKey: ['tasks'] })
     },
   })
@@ -503,11 +1058,12 @@ export const TasksPage = () => {
     onMutate: async (id) => {
       await queryClient.cancelQueries({ queryKey: ['tasks'] })
       const snapshots = queryClient.getQueriesData<{ items: Task[] }>({ queryKey: ['tasks'] })
-      queryClient.setQueriesData<{ items: Task[] }>({ queryKey: ['tasks'] }, (old) =>
-        old ? { items: old.items.filter((task) => task.id !== id) } : old,
-      )
-      setIsSheetOpen(false)
-      setSheetTask(null)
+      clearLocalTimerStart(id)
+      updateTasksCache((items) => items.filter((task) => task.id !== id && task.parentTaskId !== id))
+      if (sheetTaskId === id) {
+        setIsSheetOpen(false)
+        setSheetTaskId(null)
+      }
       return { snapshots }
     },
     onError: (_error, _id, context) => {
@@ -526,8 +1082,10 @@ export const TasksPage = () => {
     onMutate: async ({ taskId, values }) => {
       await queryClient.cancelQueries({ queryKey: ['tasks'] })
       const snapshots = queryClient.getQueriesData<{ items: Task[] }>({ queryKey: ['tasks'] })
-      queryClient.setQueriesData<{ items: Task[] }>({ queryKey: ['tasks'] }, (old) =>
-        old ? { items: old.items.map((item) => (item.id === taskId ? { ...item, ...values } : item)) } : old,
+      updateTasksCache((items) =>
+        items
+          .map((item) => (item.id === taskId ? { ...item, ...values } : item))
+          .filter((item) => item.status !== 'cancelled'),
       )
       return { snapshots }
     },
@@ -535,87 +1093,127 @@ export const TasksPage = () => {
       context?.snapshots.forEach(([key, data]) => queryClient.setQueryData(key, data))
     },
     onSuccess: (updatedTask) => {
-      queryClient.setQueriesData<{ items: Task[] }>({ queryKey: ['tasks'] }, (old) =>
-        old ? { items: old.items.map((item) => (item.id === updatedTask.id ? updatedTask : item)) } : old,
+      updateTasksCache((items) =>
+        items
+          .map((item) => (item.id === updatedTask.id ? updatedTask : item))
+          .filter((item) => item.status !== 'cancelled'),
       )
     },
   })
 
-  const toggleTaskStatus = useMutation({
-    mutationFn: async ({ taskId, nextStatus }: { taskId: string; nextStatus: TaskStatus }) => {
-      const { item } = await api.updateTask(taskId, { status: nextStatus })
-      return item
-    },
-    onMutate: async ({ taskId, nextStatus }) => {
-      await queryClient.cancelQueries({ queryKey: ['tasks'] })
+  const startTimer = useMutation({
+    mutationFn: (taskId: string) => api.startTaskTimer(taskId),
+    onMutate: async (taskId) => {
+      const snapshots = queryClient.getQueriesData<{ items: Task[] }>({ queryKey: ['tasks'] })
+      const nowMs = Date.now()
+      const nowIso = new Date(nowMs).toISOString()
 
-      const snapshots = queryClient
-        .getQueriesData<{ items: Task[] }>({ queryKey: ['tasks'] })
-        .map(([queryKey, data]) => ({ queryKey, data }))
+      clearAllLocalTimerStarts()
+      registerLocalTimerStart(taskId, nowMs)
 
-      snapshots.forEach(({ queryKey, data }) => {
-        if (!data) {
-          return
-        }
-
-        const [, queryProjectId, queryStatusTab] = queryKey as ['tasks', string, 'all' | 'active' | 'done']
-        const task = data.items.find((item) => item.id === taskId)
-
-        if (!task) {
-          return
-        }
-
-        if (queryProjectId && task.projectId !== queryProjectId) {
-          return
-        }
-
-        let nextItems = data.items
-
-        if (queryStatusTab === 'done' && nextStatus !== 'done') {
-          nextItems = data.items.filter((item) => item.id !== taskId)
-        } else if (queryStatusTab === 'active' && nextStatus !== 'in_progress') {
-          nextItems = data.items.filter((item) => item.id !== taskId)
-        } else {
-          nextItems = data.items.map((item) => (item.id === taskId ? { ...item, status: nextStatus } : item))
-        }
-
-        queryClient.setQueryData(queryKey, { items: nextItems })
-      })
-
+      updateTasksCache((items) =>
+        items.map((item) => {
+          if (item.id === taskId) {
+            return { ...item, timerStartedAt: nowIso }
+          }
+          if (item.timerStartedAt) {
+            const elapsed = Math.max(1, getElapsedSecondsSnapshot(item.id, item.timerStartedAt, nowMs))
+            return { ...item, timerStartedAt: null, trackedSeconds: item.trackedSeconds + elapsed }
+          }
+          return item
+        }),
+      )
+      void queryClient.cancelQueries({ queryKey: ['tasks'] })
       return { snapshots }
     },
-    onError: (_error, _variables, context) => {
-      context?.snapshots.forEach(({ queryKey, data }) => {
-        queryClient.setQueryData(queryKey, data)
-      })
+    onError: (_err, taskId, context) => {
+      clearLocalTimerStart(taskId)
+      context?.snapshots.forEach(([key, data]) => queryClient.setQueryData(key, data))
     },
-    onSuccess: (updatedTask) => {
-      queryClient.setQueriesData<{ items: Task[] }>({ queryKey: ['tasks'] }, (old) => {
-        if (!old) {
-          return old
-        }
+    onSuccess: ({ item, stoppedEntries }) => {
+      queryClient.setQueryData<{ items: TaskTimeEntry[] }>(['task-time-entries', item.taskId], (old) =>
+        old ? { items: [item, ...old.items.filter((e) => e.id !== item.id)] } : { items: [item] },
+      )
+      for (const stopped of stoppedEntries) {
+        queryClient.setQueryData<{ items: TaskTimeEntry[] }>(['task-time-entries', stopped.taskId], (old) =>
+          old ? { items: [stopped, ...old.items.filter((e) => e.id !== stopped.id && e.endedAt !== null)] } : old,
+        )
+      }
+    },
+  })
 
-        if (!old.items.some((item) => item.id === updatedTask.id)) {
-          return old
-        }
+  const stopTimer = useMutation({
+    mutationFn: (taskId: string) => api.stopTaskTimer(taskId),
+    onMutate: async (taskId) => {
+      await queryClient.cancelQueries({ queryKey: ['tasks'] })
+      const snapshots = queryClient.getQueriesData<{ items: Task[] }>({ queryKey: ['tasks'] })
+      const nowMs = Date.now()
+      const optimisticElapsed = Math.max(
+        1,
+        getElapsedSecondsSnapshot(
+          taskId,
+          allTasks.find((t) => t.id === taskId)?.timerStartedAt,
+          nowMs,
+        ),
+      )
+      const baseTracked = allTasks.find((t) => t.id === taskId)?.trackedSeconds ?? 0
+      clearLocalTimerStart(taskId)
 
-        return {
-          items: old.items.map((item) => (item.id === updatedTask.id ? updatedTask : item)),
-        }
+      updateTasksCache((items) =>
+        items.map((item) => {
+          if (item.id !== taskId) return item
+          return { ...item, timerStartedAt: null, trackedSeconds: baseTracked + optimisticElapsed }
+        }),
+      )
+      return { snapshots, baseTracked }
+    },
+    onError: (_err, _taskId, context) => {
+      context?.snapshots.forEach(([key, data]) => queryClient.setQueryData(key, data))
+    },
+    onSuccess: ({ item }, taskId, context) => {
+      const baseTracked = context?.baseTracked ?? 0
+      updateTasksCache((items) =>
+        items.map((t) => (t.id === taskId ? { ...t, timerStartedAt: null, trackedSeconds: baseTracked + item.durationSeconds } : t)),
+      )
+      queryClient.setQueryData<{ items: TaskTimeEntry[] }>(['task-time-entries', item.taskId], (old) => {
+        if (!old) return { items: [item] }
+        const filtered = old.items.filter((e) => e.id !== item.id && e.endedAt !== null)
+        return { items: [item, ...filtered] }
       })
     },
   })
 
   const projects = projectsQuery.data?.items ?? []
   const projectMap = useMemo(() => new Map(projects.map((project) => [project.id, project])), [projects])
-  const tasks = tasksQuery.data?.items ?? []
-  const groupedTasks = groupBy(tasks, (task) => getTaskGroupLabel(task.startAt))
-  const groups = ['Без срока', 'Сегодня', 'Завтра', 'На этой неделе', 'Позже', 'Просрочено'].filter((group) => groupedTasks[group]?.length)
 
-  const showPaymentColumn = useMemo(
-    () => tasks.some((task) => projectMap.get(task.projectId)?.paymentType !== 'none'),
-    [tasks, projectMap],
+  const { rootTasks, subtasksByParentId } = useMemo(() => {
+    const byParent = new Map<string, Task[]>()
+    const roots: Task[] = []
+    for (const task of allTasks) {
+      if (task.parentTaskId) {
+        const list = byParent.get(task.parentTaskId) ?? []
+        list.push(task)
+        byParent.set(task.parentTaskId, list)
+      } else {
+        roots.push(task)
+      }
+    }
+
+    const filteredRoots = roots.filter((task) => {
+      if (statusTab === 'active') return task.status === 'in_progress'
+      if (statusTab === 'done') return task.status === 'done'
+      return true
+    })
+
+    return { rootTasks: filteredRoots, subtasksByParentId: byParent }
+  }, [allTasks, statusTab])
+
+  const groupedTasks = groupBy(rootTasks, (task) => getTaskGroupLabel(task.startAt))
+  const groups = ['Без срока', 'Сегодня', 'Завтра', 'На этой неделе', 'Позже', 'Просрочено'].filter(
+    (group) => groupedTasks[group]?.length,
   )
+
+  const sheetSubtasks = sheetTask ? (subtasksByParentId.get(sheetTask.id) ?? []) : []
 
   return (
     <div className="min-h-full bg-background">
@@ -646,7 +1244,8 @@ export const TasksPage = () => {
             ) : null}
             <Button
               onClick={() => {
-                setSheetTask(null)
+                setSheetTaskId(null)
+                setNewSubtaskParentId(null)
                 setIsSheetOpen(true)
               }}
               disabled={projects.length === 0}
@@ -657,7 +1256,7 @@ export const TasksPage = () => {
           </div>
         }
       />
-      <div className="space-y-3 px-5 py-4">
+      <div className="space-y-3 px-3 py-3 sm:px-5 sm:py-4">
         {projects.length === 0 ? (
           <EmptyState title="Сначала создайте проект" description="У задачи обязательно должен быть выбран проект." />
         ) : tasksQuery.isLoading || projectsQuery.isLoading ? (
@@ -673,7 +1272,8 @@ export const TasksPage = () => {
                 <button
                   type="button"
                   onClick={() => {
-                    setSheetTask(null)
+                    setSheetTaskId(null)
+                    setNewSubtaskParentId(null)
                     setIsSheetOpen(true)
                   }}
                   className="text-xs font-medium text-primary"
@@ -684,61 +1284,184 @@ export const TasksPage = () => {
             >
               <TaskTable
                 tasks={groupedTasks[group] ?? []}
+                subtasksByParentId={subtasksByParentId}
                 projectMap={projectMap}
-                showPaymentColumn={showPaymentColumn}
                 onToggle={(task) => {
-                  toggleTaskStatus.mutate({
+                  patchTask.mutate({
                     taskId: task.id,
-                    nextStatus: task.status === 'done' ? 'todo' : 'done',
+                    values: { status: task.status === 'done' ? 'todo' : 'done' },
                   })
                 }}
                 onStatusChange={(taskId, nextStatus) => {
-                  toggleTaskStatus.mutate({ taskId, nextStatus })
+                  patchTask.mutate({ taskId, values: { status: nextStatus } })
+                }}
+                onPaymentStatusChange={(taskId, nextPaymentStatus) => {
+                  patchTask.mutate({ taskId, values: { paymentStatus: nextPaymentStatus } })
                 }}
                 onEstimateChange={(taskId, plannedMinutes) => {
                   patchTask.mutate({ taskId, values: { plannedMinutes } })
                 }}
-                onEdit={(task) => {
-                  setSheetTask(task)
+                onStartTimer={(taskId) => startTimer.mutate(taskId)}
+                onStopTimer={(taskId) => stopTimer.mutate(taskId)}
+                onAddSubtaskClick={(parentTask) => {
+                  setSheetTaskId(null)
+                  setNewSubtaskParentId(parentTask.id)
                   setIsSheetOpen(true)
                 }}
-                onDelete={(taskId) => setDeleteTaskId(taskId)}
+                onEdit={(task) => {
+                  setSheetTaskId(task.id)
+                  setNewSubtaskParentId(null)
+                  setIsSheetOpen(true)
+                }}
+                onDelete={(taskId, hasSubtasks) => setPendingDelete({ id: taskId, hasSubtasks })}
               />
             </SectionGroup>
           ))
         )}
       </div>
-      <Sheet open={isSheetOpen} onOpenChange={(open) => { if (!open) setIsSheetOpen(false) }}>
-        <SheetContent className="overflow-y-auto sm:max-w-md">
-          <SheetHeader>
-            <SheetTitle>{sheetTask ? 'Редактировать задачу' : 'Новая задача'}</SheetTitle>
-          </SheetHeader>
-          <div className="px-4 pb-4">
-        <TaskForm
-          projects={projects}
-          task={sheetTask}
-          onSubmit={async (values) => {
-            if (sheetTask) {
-              await updateTask.mutateAsync({ id: sheetTask.id, values })
-              return
-            }
 
-            await createTask.mutateAsync(values)
-          }}
-          onDelete={sheetTask ? async () => setDeleteTaskId(sheetTask.id) : null}
-        />
+      <Sheet
+        open={isSheetOpen}
+        onOpenChange={(open) => {
+          if (!open) {
+            setIsSheetOpen(false)
+            setNewSubtaskParentId(null)
+          }
+        }}
+      >
+        <SheetContent className="overflow-y-auto sm:max-w-lg">
+          <SheetHeader>
+            {sheetTask ? (
+              <div className="mb-1 flex items-center gap-1 text-xs text-muted-foreground">
+                {parentOfSheetTask ? (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => setSheetTaskId(parentOfSheetTask.id)}
+                      title={`К задаче «${parentOfSheetTask.title}»`}
+                      className="inline-flex items-center gap-1 rounded px-1 py-0.5 font-mono transition-colors hover:bg-secondary hover:text-foreground"
+                    >
+                      <ArrowLeft className="size-3.5" />
+                      <span>{formatTaskCode(parentOfSheetTask, projectMap.get(parentOfSheetTask.projectId))}</span>
+                    </button>
+                    <ChevronRight className="size-3.5 text-muted-foreground/60" />
+                  </>
+                ) : null}
+                <CopyTaskCodeButton code={formatTaskCode(sheetTask, projectMap.get(sheetTask.projectId))} />
+              </div>
+            ) : parentOfSheetTask ? (
+              <button
+                type="button"
+                onClick={() => setSheetTaskId(parentOfSheetTask.id)}
+                className="mb-1 inline-flex w-fit items-center gap-1 text-xs text-muted-foreground transition-colors hover:text-foreground"
+              >
+                <ArrowLeft className="size-3.5" />
+                <span className="truncate">К задаче «{parentOfSheetTask.title}»</span>
+              </button>
+            ) : null}
+            <SheetTitle>
+              {sheetTask
+                ? sheetTask.parentTaskId
+                  ? 'Редактировать подзадачу'
+                  : 'Редактировать задачу'
+                : newSubtaskParentId
+                  ? 'Новая подзадача'
+                  : 'Новая задача'}
+            </SheetTitle>
+          </SheetHeader>
+          <div className="px-4 pb-6">
+            <TaskForm
+              key={sheetTask?.id ?? (newSubtaskParentId ? `sub-${newSubtaskParentId}` : 'new')}
+              projects={projects}
+              task={sheetTask}
+              defaultParentTaskId={newSubtaskParentId}
+              subtasks={sheetSubtasks}
+              onSubmit={async (values, draftSubtasks) => {
+                if (sheetTask) {
+                  await updateTask.mutateAsync({ id: sheetTask.id, values })
+                  return
+                }
+
+                await createTask.mutateAsync({ values, draftSubtasks })
+              }}
+              onDelete={
+                sheetTask
+                  ? async () => setPendingDelete({ id: sheetTask.id, hasSubtasks: sheetSubtasks.length > 0 })
+                  : null
+              }
+              onStatusChange={
+                sheetTask
+                  ? (nextStatus) =>
+                      patchTask.mutate({
+                        taskId: sheetTask.id,
+                        values: { status: nextStatus },
+                      })
+                  : undefined
+              }
+              onPaymentStatusChange={
+                sheetTask
+                  ? (nextPaymentStatus) =>
+                      patchTask.mutate({
+                        taskId: sheetTask.id,
+                        values: { paymentStatus: nextPaymentStatus },
+                      })
+                  : undefined
+              }
+              onPaidAmountChange={
+                sheetTask
+                  ? (nextPaidAmount) =>
+                      patchTask.mutate({
+                        taskId: sheetTask.id,
+                        values: { paidAmount: nextPaidAmount },
+                      })
+                  : undefined
+              }
+              onStartTimer={sheetTask ? () => startTimer.mutate(sheetTask.id) : undefined}
+              onStopTimer={sheetTask ? () => stopTimer.mutate(sheetTask.id) : undefined}
+              onAddLiveSubtask={
+                sheetTask
+                  ? async (title) => {
+                      await createQuickSubtask.mutateAsync({ parentTask: sheetTask, title })
+                    }
+                  : undefined
+              }
+              onToggleSubtask={(subtask) =>
+                patchTask.mutate({
+                  taskId: subtask.id,
+                  values: { status: subtask.status === 'done' ? 'todo' : 'done' },
+                })
+              }
+              onOpenSubtask={(subtask) => setSheetTaskId(subtask.id)}
+              onDeleteSubtask={(subtaskId) => setPendingDelete({ id: subtaskId })}
+              onSyncTrackedSeconds={
+                sheetTask
+                  ? (exactTrackedSeconds) => {
+                      updateTasksCache((items) =>
+                        items.map((item) =>
+                          item.id === sheetTask.id ? { ...item, trackedSeconds: exactTrackedSeconds } : item,
+                        ),
+                      )
+                    }
+                  : undefined
+              }
+            />
           </div>
         </SheetContent>
       </Sheet>
+
       <ConfirmDeleteDialog
-        open={deleteTaskId !== null}
+        open={pendingDelete !== null}
         title="Удалить задачу?"
-        description="Задача исчезнет из списка. Это действие нельзя отменить."
+        description={
+          pendingDelete?.hasSubtasks
+            ? 'Задача и все её подзадачи исчезнут из списка. Это действие нельзя отменить.'
+            : 'Задача исчезнет из списка. Это действие нельзя отменить.'
+        }
         onOpenChange={(open) => {
-          if (!open) setDeleteTaskId(null)
+          if (!open) setPendingDelete(null)
         }}
         onConfirm={() => {
-          if (deleteTaskId) void deleteTask.mutateAsync(deleteTaskId)
+          if (pendingDelete) void deleteTask.mutateAsync(pendingDelete.id)
         }}
       />
     </div>

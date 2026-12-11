@@ -1,4 +1,5 @@
 import 'dotenv/config'
+import crypto from 'node:crypto'
 import cors from 'cors'
 import express, { type NextFunction, type Request, type Response } from 'express'
 import helmet from 'helmet'
@@ -8,12 +9,23 @@ import {
   goalStepPayloadSchema,
   goalStepUpdateSchema,
   goalUpdateSchema,
+  noteItemPayloadSchema,
+  noteItemUpdateSchema,
+  notePayloadSchema,
+  noteTagIdsSchema,
+  noteTagPayloadSchema,
+  noteTagUpdateSchema,
+  noteUpdateSchema,
   projectPayloadSchema,
   projectUpdateSchema,
   scheduleEntryPayloadSchema,
   scheduleEntryUpdateSchema,
   scheduleFilterSchema,
+  scheduleTimeEntryPayloadSchema,
+  scheduleTimeEntryUpdateSchema,
   taskPayloadSchema,
+  taskTimeEntryPayloadSchema,
+  taskTimeEntryUpdateSchema,
   taskUpdateSchema,
   tasksFilterSchema,
   type AuthCredentials,
@@ -21,11 +33,21 @@ import {
   type GoalStepPayload,
   type GoalStepUpdate,
   type GoalUpdate,
+  type NoteItemPayload,
+  type NoteItemUpdate,
+  type NotePayload,
+  type NoteTagPayload,
+  type NoteTagUpdate,
+  type NoteUpdate,
   type ProjectPayload,
   type ProjectUpdate,
   type ScheduleEntryPayload,
   type ScheduleEntryUpdate,
+  type ScheduleTimeEntryPayload,
+  type ScheduleTimeEntryUpdate,
   type TaskPayload,
+  type TaskTimeEntryPayload,
+  type TaskTimeEntryUpdate,
   type TaskUpdate,
 } from '@luiza/shared'
 import { createClient } from '@supabase/supabase-js'
@@ -62,8 +84,10 @@ type DbProject = {
   id: string
   user_id: string
   name: string
+  code: string | null
   description: string | null
   payment_type: 'hourly' | 'fixed' | 'none'
+  currency: string
   hourly_rate: number | null
   fixed_amount: number | null
   color: string
@@ -72,19 +96,52 @@ type DbProject = {
   updated_at: string
 }
 
+type DbTaskTimeSummary = {
+  started_at: string
+  ended_at: string | null
+  duration_seconds: number
+}
+
 type DbTask = {
   id: string
   user_id: string
   project_id: string
+  parent_task_id: string | null
+  task_number: number
   title: string
   description: string | null
   start_at: string | null
   end_at: string | null
+  payment_type: 'hourly' | 'fixed' | 'none'
+  payment_status: 'unpaid' | 'partial' | 'paid'
+  currency: string
   payment_amount: number
+  paid_amount: number
+  hourly_rate: number | null
   planned_minutes: number | null
   status: 'todo' | 'in_progress' | 'done' | 'cancelled'
+  sort_order: number
   created_at: string
   updated_at: string
+  task_time_entries?: DbTaskTimeSummary[]
+}
+
+type DbTaskTimeEntry = {
+  id: string
+  task_id: string
+  user_id: string
+  started_at: string
+  ended_at: string | null
+  duration_seconds: number
+  note: string | null
+  created_at: string
+  updated_at: string
+}
+
+type DbScheduleTimeSummary = {
+  started_at: string
+  ended_at: string | null
+  duration_seconds: number
 }
 
 type DbScheduleEntry = {
@@ -96,6 +153,19 @@ type DbScheduleEntry = {
   status: 'not_started' | 'in_progress' | 'done'
   planned_minutes: number | null
   sort_order: number
+  created_at: string
+  updated_at: string
+  schedule_time_entries?: DbScheduleTimeSummary[]
+}
+
+type DbScheduleTimeEntry = {
+  id: string
+  schedule_entry_id: string
+  user_id: string
+  started_at: string
+  ended_at: string | null
+  duration_seconds: number
+  note: string | null
   created_at: string
   updated_at: string
 }
@@ -126,6 +196,38 @@ type DbGoalStep = {
   updated_at: string
 }
 
+type DbNoteTag = {
+  id: string
+  user_id: string
+  name: string
+  color: string
+  created_at: string
+  updated_at: string
+}
+
+type DbNoteItem = {
+  id: string
+  note_id: string
+  title: string
+  done: boolean
+  sort_order: number
+  created_at: string
+  updated_at: string
+}
+
+type DbNote = {
+  id: string
+  user_id: string
+  title: string
+  body: string | null
+  pinned: boolean
+  sort_order: number
+  created_at: string
+  updated_at: string
+  note_items?: DbNoteItem[]
+  note_tag_links?: { note_tags: DbNoteTag | DbNoteTag[] | null }[]
+}
+
 const app = express()
 
 app.use(helmet())
@@ -145,51 +247,122 @@ app.use(
 app.use(express.json())
 
 const projectColumns =
-  'id,user_id,name,description,payment_type,hourly_rate,fixed_amount,color,status,created_at,updated_at'
+  'id,user_id,name,code,description,payment_type,currency,hourly_rate,fixed_amount,color,status,created_at,updated_at'
 const taskColumns =
-  'id,user_id,project_id,title,description,start_at,end_at,payment_amount,planned_minutes,status,created_at,updated_at'
-const scheduleColumns = 'id,user_id,entry_date,content,task_id,status,planned_minutes,sort_order,created_at,updated_at'
+  'id,user_id,project_id,parent_task_id,task_number,title,description,start_at,end_at,payment_type,payment_status,currency,payment_amount,paid_amount,hourly_rate,planned_minutes,status,sort_order,created_at,updated_at,task_time_entries(started_at,ended_at,duration_seconds)'
+const taskTimeEntryColumns =
+  'id,task_id,user_id,started_at,ended_at,duration_seconds,note,created_at,updated_at'
+const scheduleColumns =
+  'id,user_id,entry_date,content,task_id,status,planned_minutes,sort_order,created_at,updated_at,schedule_time_entries(started_at,ended_at,duration_seconds)'
+const scheduleTimeEntryColumns =
+  'id,schedule_entry_id,user_id,started_at,ended_at,duration_seconds,note,created_at,updated_at'
 const goalColumns = 'id,user_id,title,description,target_date,status,sort_order,created_at,updated_at'
 const goalStepColumns = 'id,goal_id,parent_step_id,title,description,start_at,end_at,status,sort_order,created_at,updated_at'
+const noteTagColumns = 'id,user_id,name,color,created_at,updated_at'
+const noteItemColumns = 'id,note_id,title,done,sort_order,created_at,updated_at'
+const noteColumns = 'id,user_id,title,body,pinned,sort_order,created_at,updated_at'
+const noteDetailSelect = `${noteColumns},note_items(${noteItemColumns}),note_tag_links(note_tags(${noteTagColumns}))`
 
 const mapProject = (row: DbProject) => ({
   id: row.id,
   userId: row.user_id,
   name: row.name,
+  code: row.code ?? null,
   description: row.description,
   paymentType: row.payment_type,
-  hourlyRate: row.hourly_rate,
-  fixedAmount: row.fixed_amount,
+  currency: row.currency ?? 'USD',
+  hourlyRate: row.hourly_rate != null ? Number(row.hourly_rate) : null,
+  fixedAmount: row.fixed_amount != null ? Number(row.fixed_amount) : null,
   color: row.color,
   status: row.status,
   createdAt: row.created_at,
   updatedAt: row.updated_at,
 })
 
-const mapTask = (row: DbTask) => ({
+const mapTask = (row: DbTask) => {
+  let trackedSeconds = 0
+  let timerStartedAt: string | null = null
+  for (const entry of row.task_time_entries ?? []) {
+    if (entry.ended_at === null) {
+      timerStartedAt = entry.started_at
+    } else {
+      trackedSeconds += entry.duration_seconds
+    }
+  }
+
+  return {
+    id: row.id,
+    userId: row.user_id,
+    projectId: row.project_id,
+    parentTaskId: row.parent_task_id,
+    taskNumber: row.task_number,
+    title: row.title,
+    description: row.description,
+    startAt: row.start_at,
+    endAt: row.end_at,
+    paymentType: row.payment_type,
+    paymentStatus: row.payment_status ?? 'unpaid',
+    currency: row.currency ?? 'USD',
+    paymentAmount: Number(row.payment_amount ?? 0),
+    paidAmount: Number(row.paid_amount ?? 0),
+    hourlyRate: row.hourly_rate != null ? Number(row.hourly_rate) : null,
+    plannedMinutes: row.planned_minutes,
+    trackedSeconds,
+    timerStartedAt,
+    status: row.status,
+    sortOrder: row.sort_order,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  }
+}
+
+const mapTaskTimeEntry = (row: DbTaskTimeEntry) => ({
   id: row.id,
+  taskId: row.task_id,
   userId: row.user_id,
-  projectId: row.project_id,
-  title: row.title,
-  description: row.description,
-  startAt: row.start_at,
-  endAt: row.end_at,
-  paymentAmount: row.payment_amount,
-  plannedMinutes: row.planned_minutes,
-  status: row.status,
+  startedAt: row.started_at,
+  endedAt: row.ended_at,
+  durationSeconds: row.duration_seconds,
+  note: row.note,
   createdAt: row.created_at,
   updatedAt: row.updated_at,
 })
 
-const mapScheduleEntry = (row: DbScheduleEntry) => ({
+const mapScheduleEntry = (row: DbScheduleEntry) => {
+  let trackedSeconds = 0
+  let timerStartedAt: string | null = null
+  for (const entry of row.schedule_time_entries ?? []) {
+    if (entry.ended_at === null) {
+      timerStartedAt = entry.started_at
+    } else {
+      trackedSeconds += entry.duration_seconds
+    }
+  }
+
+  return {
+    id: row.id,
+    userId: row.user_id,
+    entryDate: row.entry_date,
+    content: row.content,
+    taskId: row.task_id,
+    status: row.status,
+    plannedMinutes: row.planned_minutes,
+    trackedSeconds,
+    timerStartedAt,
+    sortOrder: row.sort_order,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  }
+}
+
+const mapScheduleTimeEntry = (row: DbScheduleTimeEntry) => ({
   id: row.id,
+  scheduleEntryId: row.schedule_entry_id,
   userId: row.user_id,
-  entryDate: row.entry_date,
-  content: row.content,
-  taskId: row.task_id,
-  status: row.status,
-  plannedMinutes: row.planned_minutes,
-  sortOrder: row.sort_order,
+  startedAt: row.started_at,
+  endedAt: row.ended_at,
+  durationSeconds: row.duration_seconds,
+  note: row.note,
   createdAt: row.created_at,
   updatedAt: row.updated_at,
 })
@@ -216,6 +389,44 @@ const mapGoalStep = (row: DbGoalStep) => ({
   endAt: row.end_at,
   status: row.status,
   sortOrder: row.sort_order,
+  createdAt: row.created_at,
+  updatedAt: row.updated_at,
+})
+
+const mapNoteTag = (row: DbNoteTag) => ({
+  id: row.id,
+  userId: row.user_id,
+  name: row.name,
+  color: row.color,
+  createdAt: row.created_at,
+  updatedAt: row.updated_at,
+})
+
+const mapNoteItem = (row: DbNoteItem) => ({
+  id: row.id,
+  noteId: row.note_id,
+  title: row.title,
+  done: row.done,
+  sortOrder: row.sort_order,
+  createdAt: row.created_at,
+  updatedAt: row.updated_at,
+})
+
+const mapNote = (row: DbNote) => ({
+  id: row.id,
+  userId: row.user_id,
+  title: row.title,
+  body: row.body,
+  pinned: row.pinned,
+  sortOrder: row.sort_order,
+  items: (row.note_items ?? [])
+    .slice()
+    .sort((a, b) => a.sort_order - b.sort_order || a.created_at.localeCompare(b.created_at))
+    .map(mapNoteItem),
+  tags: (row.note_tag_links ?? [])
+    .map((link) => (Array.isArray(link.note_tags) ? link.note_tags[0] : link.note_tags))
+    .filter((tag): tag is DbNoteTag => Boolean(tag))
+    .map(mapNoteTag),
   createdAt: row.created_at,
   updatedAt: row.updated_at,
 })
@@ -355,6 +566,79 @@ const requireTask = async (userId: string, taskId: string) => {
   return data
 }
 
+const requireScheduleEntry = async (userId: string, entryId: string) => {
+  const { data, error } = await supabase
+    .from('schedule_entries')
+    .select(scheduleColumns)
+    .eq('id', entryId)
+    .eq('user_id', userId)
+    .maybeSingle<DbScheduleEntry>()
+
+  if (error) {
+    throw error
+  }
+
+  if (!data) {
+    throw new ResponseError(404, 'Schedule entry not found')
+  }
+
+  return data
+}
+
+const stopRunningTaskTimers = async (userId: string, now: Date, exceptTaskId?: string) => {
+  const nowIso = now.toISOString()
+  const { data: runningRows, error: runningError } = await supabase
+    .from('task_time_entries')
+    .select(taskTimeEntryColumns)
+    .eq('user_id', userId)
+    .is('ended_at', null)
+
+  if (runningError) throw runningError
+
+  const stoppedEntries: ReturnType<typeof mapTaskTimeEntry>[] = []
+  for (const running of (runningRows as DbTaskTimeEntry[] | null) ?? []) {
+    if (exceptTaskId && running.task_id === exceptTaskId) continue
+    const elapsed = Math.max(1, Math.round((now.getTime() - Date.parse(running.started_at)) / 1000))
+    const { data: stopped, error: stopError } = await supabase
+      .from('task_time_entries')
+      .update({ ended_at: nowIso, duration_seconds: elapsed })
+      .eq('id', running.id)
+      .eq('user_id', userId)
+      .select(taskTimeEntryColumns)
+      .maybeSingle<DbTaskTimeEntry>()
+    if (stopError) throw stopError
+    if (stopped) stoppedEntries.push(mapTaskTimeEntry(stopped))
+  }
+  return stoppedEntries
+}
+
+const stopRunningScheduleTimers = async (userId: string, now: Date, exceptEntryId?: string) => {
+  const nowIso = now.toISOString()
+  const { data: runningRows, error: runningError } = await supabase
+    .from('schedule_time_entries')
+    .select(scheduleTimeEntryColumns)
+    .eq('user_id', userId)
+    .is('ended_at', null)
+
+  if (runningError) throw runningError
+
+  const stoppedEntries: ReturnType<typeof mapScheduleTimeEntry>[] = []
+  for (const running of (runningRows as DbScheduleTimeEntry[] | null) ?? []) {
+    if (exceptEntryId && running.schedule_entry_id === exceptEntryId) continue
+    const elapsed = Math.max(1, Math.round((now.getTime() - Date.parse(running.started_at)) / 1000))
+    const { data: stopped, error: stopError } = await supabase
+      .from('schedule_time_entries')
+      .update({ ended_at: nowIso, duration_seconds: elapsed })
+      .eq('id', running.id)
+      .eq('user_id', userId)
+      .select(scheduleTimeEntryColumns)
+      .maybeSingle<DbScheduleTimeEntry>()
+    if (stopError) throw stopError
+    if (stopped) stoppedEntries.push(mapScheduleTimeEntry(stopped))
+  }
+  return stoppedEntries
+}
+
 const requireGoal = async (userId: string, goalId: string) => {
   const { data, error } = await supabase
     .from('goals')
@@ -388,25 +672,6 @@ const requireGoalStep = async (goalId: string, stepId: string) => {
 
   if (!data) {
     throw new ResponseError(404, 'Goal step not found')
-  }
-
-  return data
-}
-
-const requireScheduleEntry = async (userId: string, entryId: string) => {
-  const { data, error } = await supabase
-    .from('schedule_entries')
-    .select(scheduleColumns)
-    .eq('id', entryId)
-    .eq('user_id', userId)
-    .maybeSingle<DbScheduleEntry>()
-
-  if (error) {
-    throw error
-  }
-
-  if (!data) {
-    throw new ResponseError(404, 'Schedule entry not found')
   }
 
   return data
@@ -461,6 +726,75 @@ const getNextGoalSortOrder = async (userId: string) => {
   return ((data?.[0] as { sort_order: number } | undefined)?.sort_order ?? -1) + 1
 }
 
+const getNextNoteSortOrder = async (userId: string) => {
+  const { data, error } = await supabase
+    .from('notes')
+    .select('sort_order')
+    .eq('user_id', userId)
+    .is('deleted_at', null)
+    .order('sort_order', { ascending: false })
+    .limit(1)
+
+  if (error) {
+    throw error
+  }
+
+  return ((data?.[0] as { sort_order: number } | undefined)?.sort_order ?? -1) + 1
+}
+
+const getNextNoteItemSortOrder = async (noteId: string) => {
+  const { data, error } = await supabase
+    .from('note_items')
+    .select('sort_order')
+    .eq('note_id', noteId)
+    .order('sort_order', { ascending: false })
+    .limit(1)
+
+  if (error) {
+    throw error
+  }
+
+  return ((data?.[0] as { sort_order: number } | undefined)?.sort_order ?? -1) + 1
+}
+
+const loadNote = async (userId: string, noteId: string) => {
+  const { data, error } = await supabase
+    .from('notes')
+    .select(noteDetailSelect)
+    .eq('id', noteId)
+    .eq('user_id', userId)
+    .maybeSingle()
+
+  if (error) {
+    throw error
+  }
+
+  if (!data) {
+    throw new ResponseError(404, 'Note not found')
+  }
+
+  return data as unknown as DbNote
+}
+
+const replaceNoteTags = async (userId: string, noteId: string, tagIds: string[]) => {
+  const uniqueIds = [...new Set(tagIds)]
+  if (uniqueIds.length > 0) {
+    const { data, error } = await supabase.from('note_tags').select('id').eq('user_id', userId).in('id', uniqueIds)
+    if (error) throw error
+    if ((data ?? []).length !== uniqueIds.length) {
+      throw new ResponseError(400, 'Tag not found')
+    }
+  }
+
+  const { error: deleteError } = await supabase.from('note_tag_links').delete().eq('note_id', noteId)
+  if (deleteError) throw deleteError
+
+  if (uniqueIds.length === 0) return
+
+  const { error: insertError } = await supabase.from('note_tag_links').insert(uniqueIds.map((tagId) => ({ note_id: noteId, tag_id: tagId })))
+  if (insertError) throw insertError
+}
+
 const getNextGoalStepSortOrder = async (goalId: string, parentStepId: string | null) => {
   let query = supabase
     .from('goal_steps')
@@ -513,6 +847,44 @@ app.get(
   }),
 )
 
+const imageMimeExt: Record<string, string> = {
+  'image/png': 'png',
+  'image/jpeg': 'jpg',
+  'image/webp': 'webp',
+  'image/gif': 'gif',
+  'image/svg+xml': 'svg',
+}
+
+app.post(
+  '/api/uploads/image',
+  express.raw({ type: Object.keys(imageMimeExt), limit: '10mb' }),
+  asyncHandler(async (request, response) => {
+    const userId = (request as AuthedRequest).user.id
+    const contentType = (request.headers['content-type'] ?? '').split(';')[0]?.trim().toLowerCase() ?? ''
+    const ext = imageMimeExt[contentType]
+    if (!ext) {
+      throw new ResponseError(400, 'Unsupported image type')
+    }
+    const body = request.body as Buffer
+    if (!Buffer.isBuffer(body) || body.length === 0) {
+      throw new ResponseError(400, 'Empty image payload')
+    }
+
+    const storagePath = `${userId}/${crypto.randomUUID()}.${ext}`
+    const { error } = await supabase.storage.from('editor-images').upload(storagePath, body, {
+      contentType,
+      upsert: false,
+    })
+
+    if (error) {
+      throw error
+    }
+
+    const { data } = supabase.storage.from('editor-images').getPublicUrl(storagePath)
+    response.status(201).json({ url: data.publicUrl })
+  }),
+)
+
 app.get(
   '/api/projects',
   asyncHandler(async (request, response) => {
@@ -544,8 +916,10 @@ app.post(
       .insert({
         user_id: userId,
         name: payload.name,
+        code: payload.code ?? null,
         description: payload.description ?? null,
         payment_type: payload.paymentType,
+        currency: payload.currency,
         hourly_rate: payload.paymentType === 'hourly' ? (payload.hourlyRate ?? null) : null,
         fixed_amount: payload.paymentType === 'fixed' ? (payload.fixedAmount ?? null) : null,
         color: payload.color,
@@ -581,8 +955,10 @@ app.patch(
     const update: Record<string, unknown> = {}
 
     if (payload.name !== undefined) update.name = payload.name
+    if (payload.code !== undefined) update.code = payload.code ?? null
     if (payload.description !== undefined) update.description = payload.description ?? null
     if (payload.paymentType !== undefined) update.payment_type = payload.paymentType
+    if (payload.currency !== undefined) update.currency = payload.currency
     if (payload.hourlyRate !== undefined) update.hourly_rate = payload.hourlyRate
     if (payload.fixedAmount !== undefined) update.fixed_amount = payload.fixedAmount
     if (payload.color !== undefined) update.color = payload.color
@@ -653,7 +1029,10 @@ app.get(
     if (filters.from) query = query.gte('start_at', filters.from)
     if (filters.to) query = query.lte('end_at', filters.to)
 
-    const { data, error } = await query.order('start_at', { ascending: true })
+    const { data, error } = await query
+      .order('sort_order', { ascending: true })
+      .order('start_at', { ascending: true })
+      .order('created_at', { ascending: true })
 
     if (error) {
       throw error
@@ -664,26 +1043,51 @@ app.get(
   }),
 )
 
+const getNextTaskSortOrder = async (userId: string, parentTaskId: string | null) => {
+  let query = supabase.from('tasks').select('sort_order').eq('user_id', userId)
+  query = parentTaskId ? query.eq('parent_task_id', parentTaskId) : query.is('parent_task_id', null)
+  const { data, error } = await query.order('sort_order', { ascending: false }).limit(1)
+  if (error) throw error
+  return ((data?.[0] as { sort_order: number } | undefined)?.sort_order ?? -1) + 1
+}
+
 app.post(
   '/api/tasks',
   asyncHandler(async (request, response) => {
     const userId = (request as AuthedRequest).user.id
     const payload = parseBody<TaskPayload>(taskPayloadSchema, request.body)
+    const parentTaskId = payload.parentTaskId ?? null
 
     await requireProject(userId, payload.projectId)
+    if (parentTaskId) {
+      const parentTask = await requireTask(userId, parentTaskId)
+      if (parentTask.parent_task_id !== null) {
+        throw new ResponseError(400, 'Subtasks cannot be nested more than one level')
+      }
+    }
+
+    const sortOrder = payload.sortOrder ?? (await getNextTaskSortOrder(userId, parentTaskId))
 
     const { data, error } = await supabase
       .from('tasks')
       .insert({
         user_id: userId,
         project_id: payload.projectId,
+        parent_task_id: parentTaskId,
         title: payload.title,
         description: payload.description ?? null,
         start_at: payload.startAt,
         end_at: payload.endAt,
-        payment_amount: payload.paymentAmount,
+        payment_type: payload.paymentType,
+        payment_status: payload.paymentType === 'none' ? 'unpaid' : payload.paymentStatus,
+        currency: payload.currency,
+        payment_amount: payload.paymentType === 'fixed' ? payload.paymentAmount : 0,
+        paid_amount:
+          payload.paymentType !== 'none' && payload.paymentStatus === 'partial' ? payload.paidAmount : 0,
+        hourly_rate: payload.paymentType === 'hourly' ? (payload.hourlyRate ?? null) : null,
         planned_minutes: payload.plannedMinutes ?? null,
         status: payload.status,
+        sort_order: sortOrder,
       })
       .select(taskColumns)
       .single<DbTask>()
@@ -715,17 +1119,44 @@ app.patch(
     if (payload.projectId) {
       await requireProject(userId, payload.projectId)
     }
+    if (payload.parentTaskId) {
+      if (payload.parentTaskId === taskId) {
+        throw new ResponseError(400, 'Task cannot be its own parent')
+      }
+      const parentTask = await requireTask(userId, payload.parentTaskId)
+      if (parentTask.parent_task_id !== null) {
+        throw new ResponseError(400, 'Subtasks cannot be nested more than one level')
+      }
+    }
 
     const update: Record<string, unknown> = {}
 
     if (payload.projectId !== undefined) update.project_id = payload.projectId
+    if (payload.parentTaskId !== undefined) update.parent_task_id = payload.parentTaskId
     if (payload.title !== undefined) update.title = payload.title
     if (payload.description !== undefined) update.description = payload.description ?? null
     if (payload.startAt !== undefined) update.start_at = payload.startAt
     if (payload.endAt !== undefined) update.end_at = payload.endAt
+    if (payload.paymentType !== undefined) update.payment_type = payload.paymentType
+    if (payload.paymentStatus !== undefined) update.payment_status = payload.paymentStatus
+    if (payload.currency !== undefined) update.currency = payload.currency
     if (payload.paymentAmount !== undefined) update.payment_amount = payload.paymentAmount
+    if (payload.paidAmount !== undefined) update.paid_amount = payload.paidAmount
+    if (payload.hourlyRate !== undefined) update.hourly_rate = payload.hourlyRate
     if (payload.plannedMinutes !== undefined) update.planned_minutes = payload.plannedMinutes
     if (payload.status !== undefined) update.status = payload.status
+    if (payload.sortOrder !== undefined) update.sort_order = payload.sortOrder
+    if (payload.paymentStatus === 'unpaid' || payload.paymentStatus === 'paid') {
+      update.paid_amount = 0
+    }
+    if (payload.paymentType === 'hourly') update.payment_amount = 0
+    if (payload.paymentType === 'fixed') update.hourly_rate = null
+    if (payload.paymentType === 'none') {
+      update.payment_amount = 0
+      update.paid_amount = 0
+      update.hourly_rate = null
+      update.payment_status = 'unpaid'
+    }
 
     const { data, error } = await supabase
       .from('tasks')
@@ -767,6 +1198,230 @@ app.delete(
 
     if (!data) {
       throw new ResponseError(404, 'Task not found')
+    }
+
+    response.status(204).send()
+  }),
+)
+
+app.get(
+  '/api/tasks/:id/time-entries',
+  asyncHandler(async (request, response) => {
+    const userId = (request as AuthedRequest).user.id
+    const taskId = routeParam(request.params.id)
+    await requireTask(userId, taskId)
+
+    const { data, error } = await supabase
+      .from('task_time_entries')
+      .select(taskTimeEntryColumns)
+      .eq('task_id', taskId)
+      .eq('user_id', userId)
+      .order('started_at', { ascending: false })
+
+    if (error) {
+      throw error
+    }
+
+    response.json({ items: (data as DbTaskTimeEntry[]).map(mapTaskTimeEntry) })
+  }),
+)
+
+app.post(
+  '/api/tasks/:id/timer/start',
+  asyncHandler(async (request, response) => {
+    const userId = (request as AuthedRequest).user.id
+    const taskId = routeParam(request.params.id)
+    await requireTask(userId, taskId)
+
+    const now = new Date()
+    const nowIso = now.toISOString()
+
+    const { data: runningRows, error: runningError } = await supabase
+      .from('task_time_entries')
+      .select(taskTimeEntryColumns)
+      .eq('user_id', userId)
+      .eq('task_id', taskId)
+      .is('ended_at', null)
+      .maybeSingle<DbTaskTimeEntry>()
+
+    if (runningError) {
+      throw runningError
+    }
+
+    if (runningRows) {
+      response.json({ item: mapTaskTimeEntry(runningRows), stoppedEntries: [] })
+      return
+    }
+
+    const stoppedEntries = await stopRunningTaskTimers(userId, now, taskId)
+    await stopRunningScheduleTimers(userId, now)
+
+    const { data, error } = await supabase
+      .from('task_time_entries')
+      .insert({
+        task_id: taskId,
+        user_id: userId,
+        started_at: nowIso,
+        ended_at: null,
+        duration_seconds: 0,
+      })
+      .select(taskTimeEntryColumns)
+      .single<DbTaskTimeEntry>()
+
+    if (error) {
+      throw error
+    }
+
+    response.status(201).json({ item: mapTaskTimeEntry(data), stoppedEntries })
+  }),
+)
+
+app.post(
+  '/api/tasks/:id/timer/stop',
+  asyncHandler(async (request, response) => {
+    const userId = (request as AuthedRequest).user.id
+    const taskId = routeParam(request.params.id)
+
+    const { data: running, error: findError } = await supabase
+      .from('task_time_entries')
+      .select(taskTimeEntryColumns)
+      .eq('task_id', taskId)
+      .eq('user_id', userId)
+      .is('ended_at', null)
+      .maybeSingle<DbTaskTimeEntry>()
+
+    if (findError) {
+      throw findError
+    }
+
+    if (!running) {
+      throw new ResponseError(404, 'Active timer not found')
+    }
+
+    const now = new Date()
+    const elapsed = Math.max(1, Math.round((now.getTime() - Date.parse(running.started_at)) / 1000))
+
+    const { data, error } = await supabase
+      .from('task_time_entries')
+      .update({
+        ended_at: now.toISOString(),
+        duration_seconds: elapsed,
+      })
+      .eq('id', running.id)
+      .eq('user_id', userId)
+      .select(taskTimeEntryColumns)
+      .single<DbTaskTimeEntry>()
+
+    if (error) {
+      throw error
+    }
+
+    response.json({ item: mapTaskTimeEntry(data) })
+  }),
+)
+
+app.post(
+  '/api/tasks/:id/time-entries',
+  asyncHandler(async (request, response) => {
+    const userId = (request as AuthedRequest).user.id
+    const taskId = routeParam(request.params.id)
+    await requireTask(userId, taskId)
+    const payload = parseBody<TaskTimeEntryPayload>(taskTimeEntryPayloadSchema, request.body)
+    const endedAt = new Date(Date.parse(payload.startedAt) + payload.durationSeconds * 1000).toISOString()
+
+    const { data, error } = await supabase
+      .from('task_time_entries')
+      .insert({
+        task_id: taskId,
+        user_id: userId,
+        started_at: payload.startedAt,
+        ended_at: endedAt,
+        duration_seconds: payload.durationSeconds,
+        note: payload.note ?? null,
+      })
+      .select(taskTimeEntryColumns)
+      .single<DbTaskTimeEntry>()
+
+    if (error) {
+      throw error
+    }
+
+    response.status(201).json({ item: mapTaskTimeEntry(data) })
+  }),
+)
+
+app.patch(
+  '/api/tasks/:taskId/time-entries/:id',
+  asyncHandler(async (request, response) => {
+    const userId = (request as AuthedRequest).user.id
+    const taskId = routeParam(request.params.taskId)
+    const entryId = routeParam(request.params.id)
+    const payload = parseBody<TaskTimeEntryUpdate>(taskTimeEntryUpdateSchema, request.body)
+
+    const { data: existing, error: findError } = await supabase
+      .from('task_time_entries')
+      .select(taskTimeEntryColumns)
+      .eq('id', entryId)
+      .eq('task_id', taskId)
+      .eq('user_id', userId)
+      .maybeSingle<DbTaskTimeEntry>()
+
+    if (findError) {
+      throw findError
+    }
+
+    if (!existing) {
+      throw new ResponseError(404, 'Time entry not found')
+    }
+
+    const nextStartedAt = payload.startedAt ?? existing.started_at
+    const nextDuration = payload.durationSeconds ?? existing.duration_seconds
+    const update: Record<string, unknown> = {
+      started_at: nextStartedAt,
+      duration_seconds: nextDuration,
+      ended_at: existing.ended_at ? new Date(Date.parse(nextStartedAt) + nextDuration * 1000).toISOString() : null,
+    }
+    if (payload.note !== undefined) update.note = payload.note ?? null
+
+    const { data, error } = await supabase
+      .from('task_time_entries')
+      .update(update)
+      .eq('id', entryId)
+      .eq('task_id', taskId)
+      .eq('user_id', userId)
+      .select(taskTimeEntryColumns)
+      .single<DbTaskTimeEntry>()
+
+    if (error) {
+      throw error
+    }
+
+    response.json({ item: mapTaskTimeEntry(data) })
+  }),
+)
+
+app.delete(
+  '/api/tasks/:taskId/time-entries/:id',
+  asyncHandler(async (request, response) => {
+    const userId = (request as AuthedRequest).user.id
+    const taskId = routeParam(request.params.taskId)
+    const entryId = routeParam(request.params.id)
+
+    const { data, error } = await supabase
+      .from('task_time_entries')
+      .delete()
+      .eq('id', entryId)
+      .eq('task_id', taskId)
+      .eq('user_id', userId)
+      .select('id')
+      .maybeSingle()
+
+    if (error) {
+      throw error
+    }
+
+    if (!data) {
+      throw new ResponseError(404, 'Time entry not found')
     }
 
     response.status(204).send()
@@ -885,6 +1540,230 @@ app.delete(
 
     if (!data) {
       throw new ResponseError(404, 'Schedule entry not found')
+    }
+
+    response.status(204).send()
+  }),
+)
+
+app.get(
+  '/api/schedule/:id/time-entries',
+  asyncHandler(async (request, response) => {
+    const userId = (request as AuthedRequest).user.id
+    const entryId = routeParam(request.params.id)
+    await requireScheduleEntry(userId, entryId)
+
+    const { data, error } = await supabase
+      .from('schedule_time_entries')
+      .select(scheduleTimeEntryColumns)
+      .eq('schedule_entry_id', entryId)
+      .eq('user_id', userId)
+      .order('started_at', { ascending: false })
+
+    if (error) {
+      throw error
+    }
+
+    response.json({ items: (data as DbScheduleTimeEntry[]).map(mapScheduleTimeEntry) })
+  }),
+)
+
+app.post(
+  '/api/schedule/:id/timer/start',
+  asyncHandler(async (request, response) => {
+    const userId = (request as AuthedRequest).user.id
+    const entryId = routeParam(request.params.id)
+    await requireScheduleEntry(userId, entryId)
+
+    const now = new Date()
+    const nowIso = now.toISOString()
+
+    const { data: existing, error: existingError } = await supabase
+      .from('schedule_time_entries')
+      .select(scheduleTimeEntryColumns)
+      .eq('user_id', userId)
+      .eq('schedule_entry_id', entryId)
+      .is('ended_at', null)
+      .maybeSingle<DbScheduleTimeEntry>()
+
+    if (existingError) {
+      throw existingError
+    }
+
+    if (existing) {
+      response.json({ item: mapScheduleTimeEntry(existing), stoppedEntries: [] })
+      return
+    }
+
+    const stoppedEntries = await stopRunningScheduleTimers(userId, now, entryId)
+    await stopRunningTaskTimers(userId, now)
+
+    const { data, error } = await supabase
+      .from('schedule_time_entries')
+      .insert({
+        schedule_entry_id: entryId,
+        user_id: userId,
+        started_at: nowIso,
+        ended_at: null,
+        duration_seconds: 0,
+      })
+      .select(scheduleTimeEntryColumns)
+      .single<DbScheduleTimeEntry>()
+
+    if (error) {
+      throw error
+    }
+
+    response.status(201).json({ item: mapScheduleTimeEntry(data), stoppedEntries })
+  }),
+)
+
+app.post(
+  '/api/schedule/:id/timer/stop',
+  asyncHandler(async (request, response) => {
+    const userId = (request as AuthedRequest).user.id
+    const entryId = routeParam(request.params.id)
+
+    const { data: running, error: findError } = await supabase
+      .from('schedule_time_entries')
+      .select(scheduleTimeEntryColumns)
+      .eq('schedule_entry_id', entryId)
+      .eq('user_id', userId)
+      .is('ended_at', null)
+      .maybeSingle<DbScheduleTimeEntry>()
+
+    if (findError) {
+      throw findError
+    }
+
+    if (!running) {
+      throw new ResponseError(404, 'Active timer not found')
+    }
+
+    const now = new Date()
+    const elapsed = Math.max(1, Math.round((now.getTime() - Date.parse(running.started_at)) / 1000))
+
+    const { data, error } = await supabase
+      .from('schedule_time_entries')
+      .update({
+        ended_at: now.toISOString(),
+        duration_seconds: elapsed,
+      })
+      .eq('id', running.id)
+      .eq('user_id', userId)
+      .select(scheduleTimeEntryColumns)
+      .single<DbScheduleTimeEntry>()
+
+    if (error) {
+      throw error
+    }
+
+    response.json({ item: mapScheduleTimeEntry(data) })
+  }),
+)
+
+app.post(
+  '/api/schedule/:id/time-entries',
+  asyncHandler(async (request, response) => {
+    const userId = (request as AuthedRequest).user.id
+    const entryId = routeParam(request.params.id)
+    await requireScheduleEntry(userId, entryId)
+    const payload = parseBody<ScheduleTimeEntryPayload>(scheduleTimeEntryPayloadSchema, request.body)
+    const endedAt = new Date(Date.parse(payload.startedAt) + payload.durationSeconds * 1000).toISOString()
+
+    const { data, error } = await supabase
+      .from('schedule_time_entries')
+      .insert({
+        schedule_entry_id: entryId,
+        user_id: userId,
+        started_at: payload.startedAt,
+        ended_at: endedAt,
+        duration_seconds: payload.durationSeconds,
+        note: payload.note ?? null,
+      })
+      .select(scheduleTimeEntryColumns)
+      .single<DbScheduleTimeEntry>()
+
+    if (error) {
+      throw error
+    }
+
+    response.status(201).json({ item: mapScheduleTimeEntry(data) })
+  }),
+)
+
+app.patch(
+  '/api/schedule/:entryId/time-entries/:id',
+  asyncHandler(async (request, response) => {
+    const userId = (request as AuthedRequest).user.id
+    const scheduleEntryId = routeParam(request.params.entryId)
+    const timeId = routeParam(request.params.id)
+    const payload = parseBody<ScheduleTimeEntryUpdate>(scheduleTimeEntryUpdateSchema, request.body)
+
+    const { data: existing, error: findError } = await supabase
+      .from('schedule_time_entries')
+      .select(scheduleTimeEntryColumns)
+      .eq('id', timeId)
+      .eq('schedule_entry_id', scheduleEntryId)
+      .eq('user_id', userId)
+      .maybeSingle<DbScheduleTimeEntry>()
+
+    if (findError) {
+      throw findError
+    }
+
+    if (!existing) {
+      throw new ResponseError(404, 'Time entry not found')
+    }
+
+    const nextStartedAt = payload.startedAt ?? existing.started_at
+    const nextDuration = payload.durationSeconds ?? existing.duration_seconds
+    const update: Record<string, unknown> = {
+      started_at: nextStartedAt,
+      duration_seconds: nextDuration,
+      ended_at: existing.ended_at ? new Date(Date.parse(nextStartedAt) + nextDuration * 1000).toISOString() : null,
+    }
+    if (payload.note !== undefined) update.note = payload.note ?? null
+
+    const { data, error } = await supabase
+      .from('schedule_time_entries')
+      .update(update)
+      .eq('id', timeId)
+      .eq('schedule_entry_id', scheduleEntryId)
+      .eq('user_id', userId)
+      .select(scheduleTimeEntryColumns)
+      .single<DbScheduleTimeEntry>()
+
+    if (error) {
+      throw error
+    }
+
+    response.json({ item: mapScheduleTimeEntry(data) })
+  }),
+)
+
+app.delete(
+  '/api/schedule/:entryId/time-entries/:id',
+  asyncHandler(async (request, response) => {
+    const userId = (request as AuthedRequest).user.id
+    const scheduleEntryId = routeParam(request.params.entryId)
+    const timeId = routeParam(request.params.id)
+
+    const { data, error } = await supabase
+      .from('schedule_time_entries')
+      .delete()
+      .eq('id', timeId)
+      .eq('schedule_entry_id', scheduleEntryId)
+      .eq('user_id', userId)
+      .select('id')
+      .maybeSingle()
+
+    if (error) {
+      throw error
+    }
+
+    if (!data) {
+      throw new ResponseError(404, 'Time entry not found')
     }
 
     response.status(204).send()
@@ -1176,6 +2055,288 @@ app.delete(
       throw new ResponseError(404, 'Goal step not found')
     }
 
+    response.status(204).send()
+  }),
+)
+
+app.get(
+  '/api/note-tags',
+  asyncHandler(async (request, response) => {
+    const userId = (request as AuthedRequest).user.id
+    const { data, error } = await supabase
+      .from('note_tags')
+      .select(noteTagColumns)
+      .eq('user_id', userId)
+      .order('name', { ascending: true })
+
+    if (error) throw error
+    response.json({ items: (data as DbNoteTag[]).map(mapNoteTag) })
+  }),
+)
+
+app.post(
+  '/api/note-tags',
+  asyncHandler(async (request, response) => {
+    const userId = (request as AuthedRequest).user.id
+    const payload = parseBody<NoteTagPayload>(noteTagPayloadSchema, request.body)
+    const { data, error } = await supabase
+      .from('note_tags')
+      .insert({
+        user_id: userId,
+        name: payload.name,
+        color: payload.color ?? '#A7F3D0',
+      })
+      .select(noteTagColumns)
+      .single<DbNoteTag>()
+
+    if (error) throw error
+    response.status(201).json({ item: mapNoteTag(data) })
+  }),
+)
+
+app.patch(
+  '/api/note-tags/:id',
+  asyncHandler(async (request, response) => {
+    const userId = (request as AuthedRequest).user.id
+    const tagId = routeParam(request.params.id)
+    const payload = parseBody<NoteTagUpdate>(noteTagUpdateSchema, request.body)
+    const update: Record<string, unknown> = {}
+    if (payload.name !== undefined) update.name = payload.name
+    if (payload.color !== undefined) update.color = payload.color
+
+    const { data, error } = await supabase
+      .from('note_tags')
+      .update(update)
+      .eq('id', tagId)
+      .eq('user_id', userId)
+      .select(noteTagColumns)
+      .maybeSingle<DbNoteTag>()
+
+    if (error) throw error
+    if (!data) throw new ResponseError(404, 'Tag not found')
+    response.json({ item: mapNoteTag(data) })
+  }),
+)
+
+app.delete(
+  '/api/note-tags/:id',
+  asyncHandler(async (request, response) => {
+    const userId = (request as AuthedRequest).user.id
+    const tagId = routeParam(request.params.id)
+    const { data, error } = await supabase.from('note_tags').delete().eq('id', tagId).eq('user_id', userId).select('id').maybeSingle()
+    if (error) throw error
+    if (!data) throw new ResponseError(404, 'Tag not found')
+    response.status(204).send()
+  }),
+)
+
+app.get(
+  '/api/notes',
+  asyncHandler(async (request, response) => {
+    const userId = (request as AuthedRequest).user.id
+    const archived = request.query.archived === 'true'
+    let query = supabase.from('notes').select(noteDetailSelect).eq('user_id', userId)
+    query = archived ? query.not('deleted_at', 'is', null) : query.is('deleted_at', null)
+
+    const { data, error } = await query
+      .order('pinned', { ascending: false })
+      .order('sort_order', { ascending: true })
+      .order('created_at', { ascending: false })
+
+    if (error) throw error
+    response.json({ items: (data as unknown as DbNote[]).map(mapNote) })
+  }),
+)
+
+app.post(
+  '/api/notes',
+  asyncHandler(async (request, response) => {
+    const userId = (request as AuthedRequest).user.id
+    const payload = parseBody<NotePayload>(notePayloadSchema, request.body)
+    const sortOrder = payload.sortOrder ?? (await getNextNoteSortOrder(userId))
+
+    const { data, error } = await supabase
+      .from('notes')
+      .insert({
+        user_id: userId,
+        title: payload.title,
+        body: payload.body ?? null,
+        pinned: payload.pinned ?? false,
+        sort_order: sortOrder,
+      })
+      .select(noteColumns)
+      .single<DbNote>()
+
+    if (error) throw error
+    if (payload.tagIds?.length) {
+      await replaceNoteTags(userId, data.id, payload.tagIds)
+    }
+    const item = await loadNote(userId, data.id)
+    response.status(201).json({ item: mapNote(item) })
+  }),
+)
+
+app.get(
+  '/api/notes/:id',
+  asyncHandler(async (request, response) => {
+    const item = await loadNote((request as AuthedRequest).user.id, routeParam(request.params.id))
+    response.json({ item: mapNote(item) })
+  }),
+)
+
+app.patch(
+  '/api/notes/:id',
+  asyncHandler(async (request, response) => {
+    const userId = (request as AuthedRequest).user.id
+    const noteId = routeParam(request.params.id)
+    const payload = parseBody<NoteUpdate>(noteUpdateSchema, request.body)
+    const update: Record<string, unknown> = {}
+    if (payload.title !== undefined) update.title = payload.title
+    if (payload.body !== undefined) update.body = payload.body ?? null
+    if (payload.pinned !== undefined) update.pinned = payload.pinned
+    if (payload.sortOrder !== undefined) update.sort_order = payload.sortOrder
+
+    if (Object.keys(update).length > 0) {
+      const { data, error } = await supabase
+        .from('notes')
+        .update(update)
+        .eq('id', noteId)
+        .eq('user_id', userId)
+        .select('id')
+        .maybeSingle()
+      if (error) throw error
+      if (!data) throw new ResponseError(404, 'Note not found')
+    } else {
+      await loadNote(userId, noteId)
+    }
+
+    if (payload.tagIds !== undefined) {
+      await replaceNoteTags(userId, noteId, payload.tagIds)
+    }
+
+    const item = await loadNote(userId, noteId)
+    response.json({ item: mapNote(item) })
+  }),
+)
+
+app.delete(
+  '/api/notes/:id',
+  asyncHandler(async (request, response) => {
+    const userId = (request as AuthedRequest).user.id
+    const noteId = routeParam(request.params.id)
+    const permanent = request.query.permanent === 'true'
+
+    const { data, error } = permanent
+      ? await supabase.from('notes').delete().eq('id', noteId).eq('user_id', userId).select('id').maybeSingle()
+      : await supabase
+          .from('notes')
+          .update({ deleted_at: new Date().toISOString() })
+          .eq('id', noteId)
+          .eq('user_id', userId)
+          .is('deleted_at', null)
+          .select('id')
+          .maybeSingle()
+
+    if (error) throw error
+    if (!data) throw new ResponseError(404, 'Note not found')
+    response.status(204).send()
+  }),
+)
+
+app.post(
+  '/api/notes/:id/restore',
+  asyncHandler(async (request, response) => {
+    const userId = (request as AuthedRequest).user.id
+    const noteId = routeParam(request.params.id)
+    const { data, error } = await supabase
+      .from('notes')
+      .update({ deleted_at: null })
+      .eq('id', noteId)
+      .eq('user_id', userId)
+      .select('id')
+      .maybeSingle()
+
+    if (error) throw error
+    if (!data) throw new ResponseError(404, 'Note not found')
+    const item = await loadNote(userId, noteId)
+    response.json({ item: mapNote(item) })
+  }),
+)
+
+app.put(
+  '/api/notes/:id/tags',
+  asyncHandler(async (request, response) => {
+    const userId = (request as AuthedRequest).user.id
+    const noteId = routeParam(request.params.id)
+    const payload = parseBody<{ tagIds: string[] }>(noteTagIdsSchema, request.body)
+    await loadNote(userId, noteId)
+    await replaceNoteTags(userId, noteId, payload.tagIds)
+    const item = await loadNote(userId, noteId)
+    response.json({ item: mapNote(item) })
+  }),
+)
+
+app.post(
+  '/api/notes/:id/items',
+  asyncHandler(async (request, response) => {
+    const userId = (request as AuthedRequest).user.id
+    const noteId = routeParam(request.params.id)
+    await loadNote(userId, noteId)
+    const payload = parseBody<NoteItemPayload>(noteItemPayloadSchema, request.body)
+    const sortOrder = payload.sortOrder ?? (await getNextNoteItemSortOrder(noteId))
+    const { data, error } = await supabase
+      .from('note_items')
+      .insert({
+        note_id: noteId,
+        title: payload.title,
+        done: payload.done ?? false,
+        sort_order: sortOrder,
+      })
+      .select(noteItemColumns)
+      .single<DbNoteItem>()
+
+    if (error) throw error
+    response.status(201).json({ item: mapNoteItem(data) })
+  }),
+)
+
+app.patch(
+  '/api/notes/:noteId/items/:id',
+  asyncHandler(async (request, response) => {
+    const userId = (request as AuthedRequest).user.id
+    const noteId = routeParam(request.params.noteId)
+    const itemId = routeParam(request.params.id)
+    await loadNote(userId, noteId)
+    const payload = parseBody<NoteItemUpdate>(noteItemUpdateSchema, request.body)
+    const update: Record<string, unknown> = {}
+    if (payload.title !== undefined) update.title = payload.title
+    if (payload.done !== undefined) update.done = payload.done
+    if (payload.sortOrder !== undefined) update.sort_order = payload.sortOrder
+
+    const { data, error } = await supabase
+      .from('note_items')
+      .update(update)
+      .eq('id', itemId)
+      .eq('note_id', noteId)
+      .select(noteItemColumns)
+      .maybeSingle<DbNoteItem>()
+
+    if (error) throw error
+    if (!data) throw new ResponseError(404, 'Note item not found')
+    response.json({ item: mapNoteItem(data) })
+  }),
+)
+
+app.delete(
+  '/api/notes/:noteId/items/:id',
+  asyncHandler(async (request, response) => {
+    const userId = (request as AuthedRequest).user.id
+    const noteId = routeParam(request.params.noteId)
+    const itemId = routeParam(request.params.id)
+    await loadNote(userId, noteId)
+    const { data, error } = await supabase.from('note_items').delete().eq('id', itemId).eq('note_id', noteId).select('id').maybeSingle()
+    if (error) throw error
+    if (!data) throw new ResponseError(404, 'Note item not found')
     response.status(204).send()
   }),
 )

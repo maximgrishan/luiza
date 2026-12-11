@@ -37,7 +37,7 @@ export const formatTaskDateRange = (startAt: string | null | undefined, endAt: s
     if (isSameDay(start, end)) {
       return format(start, 'd MMM', { locale: ru })
     }
-    return `${format(start, 'd MMM', { locale: ru })} — ${format(end, 'd MMM', { locale: ru })}`
+    return `${format(start, 'd MMM', { locale: ru })} – ${format(end, 'd MMM', { locale: ru })}`
   }
   if (startAt) return format(parseISO(startAt), 'd MMM', { locale: ru })
   return `до ${format(parseISO(endAt as string), 'd MMM', { locale: ru })}`

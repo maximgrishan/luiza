@@ -1,9 +1,8 @@
 import { zodResolver } from '@hookform/resolvers/zod'
 import { authCredentialsSchema, type AuthCredentials } from '@luiza/shared'
 import { useForm } from 'react-hook-form'
-import { LoaderCircle } from 'lucide-react'
 import { supabase } from '../lib/supabase'
-import { Button, Card, CardContent, Field, Input } from '../components/ui'
+import { Button, Card, CardContent, Field, Input, LuizaLogo } from '../components/ui'
 
 export const LoginPage = ({ onSuccess }: { onSuccess: () => void }) => {
   const {
@@ -35,8 +34,9 @@ export const LoginPage = ({ onSuccess }: { onSuccess: () => void }) => {
   return (
     <div className="flex min-h-screen items-center justify-center bg-background px-4">
       <div className="w-full max-w-sm space-y-4">
-        <div className="text-center">
-          <div className="text-xs font-medium tracking-widest text-muted-foreground uppercase">Luiza</div>
+        <div className="flex flex-col items-center text-center">
+          <LuizaLogo className="size-10" />
+          <div className="mt-3 text-xs font-medium tracking-widest text-muted-foreground uppercase">Luiza</div>
           <h1 className="mt-2 text-2xl font-semibold tracking-tight">Личная админ-панель</h1>
           <p className="mt-1 text-sm text-muted-foreground">Войдите через email и пароль.</p>
         </div>
@@ -50,8 +50,8 @@ export const LoginPage = ({ onSuccess }: { onSuccess: () => void }) => {
               <Input type="password" placeholder="••••••••" {...register('password')} />
             </Field>
             {errors.root?.message ? <div className="text-sm text-destructive">{errors.root.message}</div> : null}
-            <Button type="submit" className="w-full" disabled={isSubmitting}>
-              {isSubmitting ? <LoaderCircle className="animate-spin" /> : 'Войти'}
+            <Button type="submit" className="w-full" loading={isSubmitting}>
+              Войти
             </Button>
           </form>
           </CardContent>

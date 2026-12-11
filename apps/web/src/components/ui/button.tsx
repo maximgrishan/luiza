@@ -1,5 +1,6 @@
 import * as React from "react"
 import { cva, type VariantProps } from "class-variance-authority"
+import { LoaderCircle } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { Slot } from "radix-ui"
 
@@ -42,10 +43,14 @@ function Button({
   variant = "default",
   size = "default",
   asChild = false,
+  loading = false,
+  disabled,
+  children,
   ...props
 }: React.ComponentProps<"button"> &
   VariantProps<typeof buttonVariants> & {
     asChild?: boolean
+    loading?: boolean
   }) {
   const Comp = asChild ? Slot.Root : "button"
 
@@ -54,9 +59,28 @@ function Button({
       data-slot="button"
       data-variant={variant}
       data-size={size}
-      className={cn(buttonVariants({ variant, size, className }))}
+      disabled={disabled || loading}
+      className={cn(buttonVariants({ variant, size, className }), loading && "disabled:opacity-100")}
       {...props}
-    />
+    >
+      {asChild ? (
+        children
+      ) : (
+        <span className="inline-grid place-items-center">
+          <span className={cn("col-start-1 row-start-1 inline-flex items-center justify-center gap-2", loading && "invisible")}>
+            {children}
+          </span>
+          {loading ? (
+            <LoaderCircle
+              className={cn(
+                "col-start-1 row-start-1 animate-spin",
+                size === "xs" || size === "icon-xs" ? "size-3" : "size-4",
+              )}
+            />
+          ) : null}
+        </span>
+      )}
+    </Comp>
   )
 }
 

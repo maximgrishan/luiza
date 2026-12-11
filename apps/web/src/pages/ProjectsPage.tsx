@@ -1,18 +1,18 @@
 import { zodResolver } from '@hookform/resolvers/zod'
 import { projectPayloadSchema, plainTextFromHtml, type Project, type ProjectPayload, type ProjectStatus } from '@luiza/shared'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Pencil, Plus, Trash2 } from 'lucide-react'
+import { Banknote, CircleDot, Hash, Palette, Pencil, Plus, Trash2, Wallet } from 'lucide-react'
 import { useState } from 'react'
 import { Controller, useForm, useWatch } from 'react-hook-form'
 import { z } from 'zod'
 import { Select } from '../components/form-controls'
+import { PropertyRow, sheetFooterClass, sheetTitleClass } from '../components/property-row'
 import { InlineStatusSelect, type StatusOption } from '../components/inline-controls'
 import { RichTextEditor } from '../components/rich-text-editor'
 import {
   Button,
   ConfirmDeleteDialog,
   EmptyState,
-  Field,
   Input,
   LoadingBlock,
   PageHeader,
@@ -24,7 +24,7 @@ import {
   SheetTitle,
 } from '../components/ui'
 import { api } from '../lib/api'
-import { formatProjectPayment, paymentTypeLabel, projectStatusLabel } from '../lib/labels'
+import { currencyOptions, formatProjectPayment, paymentTypeLabel, projectStatusLabel } from '../lib/labels'
 import { cn } from '../lib/utils'
 
 const palette = ['#F54900', '#009689', '#104E64', '#FFB900', '#FE9A00', '#AD46FF']
@@ -45,8 +45,14 @@ const projectStatusOptions: StatusOption<ProjectStatus>[] = [
 const projectFormSchema = z
   .object({
     name: z.string().trim().min(1, 'Введите название'),
+    code: z
+      .string()
+      .trim()
+      .max(12, 'Не длиннее 12 символов')
+      .regex(/^[A-Za-z0-9_-]*$/, 'Только латиница, цифры, - и _'),
     description: z.string().max(32000),
     paymentType: z.enum(['hourly', 'fixed', 'none']),
+    currency: z.string().min(1),
     hourlyRate: z.number().nullable(),
     fixedAmount: z.number().nullable(),
     color: z.string().regex(/^#([0-9A-Fa-f]{6})$/),
@@ -84,8 +90,10 @@ const ProjectForm = ({
     defaultValues: project
       ? {
           name: project.name,
+          code: project.code ?? '',
           description: project.description ?? '',
           paymentType: project.paymentType,
+          currency: project.currency ?? 'USD',
           hourlyRate: project.hourlyRate,
           fixedAmount: project.fixedAmount,
           color: project.color,
@@ -93,10 +101,12 @@ const ProjectForm = ({
         }
       : {
           name: '',
+          code: '',
           description: '',
           paymentType: 'fixed',
+          currency: 'USD',
           hourlyRate: null,
-          fixedAmount: 0,
+          fixedAmount: null,
           color: palette[0],
           status: 'active',
         },
@@ -112,6 +122,7 @@ const ProjectForm = ({
         onSubmit(
           projectPayloadSchema.parse({
             ...values,
+            code: values.code.trim() || null,
             description: values.description && plainTextFromHtml(values.description) ? values.description : null,
             hourlyRate: values.paymentType === 'hourly' ? values.hourlyRate : null,
             fixedAmount: values.paymentType === 'fixed' ? values.fixedAmount : null,
@@ -119,76 +130,101 @@ const ProjectForm = ({
         ),
       )}
     >
-      <Field label="Название" error={errors.name?.message}>
-        <Input placeholder="Новый проект" {...register('name')} />
-      </Field>
-      <Field label="Описание" error={errors.description?.message}>
-        <Controller
-          control={control}
-          name="description"
-          render={({ field }) => (
-            <RichTextEditor value={field.value ?? ''} onChange={field.onChange} placeholder="Коротко о проекте" />
-          )}
-        />
-      </Field>
-      <div className="grid grid-cols-2 gap-3">
-        <Field label="Тип оплаты" error={errors.paymentType?.message}>
+      <div>
+        <input className={sheetTitleClass} placeholder="Новый проект" {...register('name')} />
+        {errors.name?.message ? <p className="mt-1 text-xs text-destructive">{errors.name.message}</p> : null}
+      </div>
+      <div className="space-y-0.5">
+        <PropertyRow icon={Hash} label="Ключ проекта" error={errors.code?.message}>
+          <Input
+            placeholder="gm"
+            maxLength={12}
+            className="h-8 w-28 font-mono text-xs"
+            {...register('code')}
+          />
+          <span className="text-xs text-muted-foreground">напр. gm-1, vid-3</span>
+        </PropertyRow>
+        <PropertyRow icon={Banknote} label="Оплата" error={errors.paymentType?.message}>
           <Controller
             control={control}
             name="paymentType"
             render={({ field }) => <Select value={field.value} onChange={field.onChange} options={paymentTypeOptions} />}
           />
-        </Field>
-        <Field label="Статус" error={errors.status?.message}>
+        </PropertyRow>
+        <PropertyRow icon={CircleDot} label="Статус" error={errors.status?.message}>
           <Controller
             control={control}
             name="status"
             render={({ field }) => <Select value={field.value} onChange={field.onChange} options={projectStatusOptions} />}
           />
-        </Field>
+        </PropertyRow>
+        {paymentType === 'hourly' ? (
+          <PropertyRow icon={Wallet} label="Ставка в час" error={errors.hourlyRate?.message ?? errors.currency?.message}>
+            <Input
+              type="number"
+              min="0"
+              step="0.01"
+              placeholder="0"
+              className="h-8 w-24"
+              {...register('hourlyRate', { setValueAs: (value) => (value === '' ? null : Number(value)) })}
+            />
+            <Controller
+              control={control}
+              name="currency"
+              render={({ field }) => <Select value={field.value} onChange={field.onChange} options={currencyOptions} />}
+            />
+          </PropertyRow>
+        ) : paymentType === 'fixed' ? (
+          <PropertyRow icon={Wallet} label="Стоимость" error={errors.fixedAmount?.message ?? errors.currency?.message}>
+            <Input
+              type="number"
+              min="0"
+              step="0.01"
+              placeholder="0"
+              className="h-8 w-24"
+              {...register('fixedAmount', { setValueAs: (value) => (value === '' ? null : Number(value)) })}
+            />
+            <Controller
+              control={control}
+              name="currency"
+              render={({ field }) => <Select value={field.value} onChange={field.onChange} options={currencyOptions} />}
+            />
+          </PropertyRow>
+        ) : null}
+        <PropertyRow icon={Palette} label="Цвет" error={errors.color?.message} plain>
+          <div className="flex flex-wrap gap-2">
+            {palette.map((color) => (
+              <button
+                key={color}
+                type="button"
+                onClick={() => setValue('color', color, { shouldValidate: true })}
+                className={cn(
+                  'flex size-7 items-center justify-center rounded-md border',
+                  selectedColor === color ? 'border-ring' : 'border-border',
+                )}
+              >
+                <span className="h-5 w-5 rounded-lg" style={{ backgroundColor: color }} />
+              </button>
+            ))}
+          </div>
+        </PropertyRow>
       </div>
-      {paymentType === 'hourly' ? (
-        <Field label="Ставка в час" error={errors.hourlyRate?.message}>
-          <Input
-            type="number"
-            min="0"
-            step="0.01"
-            {...register('hourlyRate', { setValueAs: (value) => (value === '' ? null : Number(value)) })}
-          />
-        </Field>
-      ) : paymentType === 'fixed' ? (
-        <Field label="Стоимость проекта" error={errors.fixedAmount?.message}>
-          <Input
-            type="number"
-            min="0"
-            step="0.01"
-            {...register('fixedAmount', { setValueAs: (value) => (value === '' ? null : Number(value)) })}
-          />
-        </Field>
-      ) : null}
-      <Field label="Цвет проекта" error={errors.color?.message}>
-        <div className="flex flex-wrap gap-2">
-          {palette.map((color) => (
-            <button
-              key={color}
-              type="button"
-              onClick={() => setValue('color', color, { shouldValidate: true })}
-              className={cn(
-                'flex size-7 items-center justify-center rounded-md border',
-                selectedColor === color ? 'border-ring' : 'border-border',
-              )}
-            >
-              <span className="h-5 w-5 rounded-lg" style={{ backgroundColor: color }} />
-            </button>
-          ))}
-        </div>
-      </Field>
-      <div className="flex items-center justify-between pt-2">
+      <Controller
+        control={control}
+        name="description"
+        render={({ field }) => (
+          <div>
+            <RichTextEditor value={field.value ?? ''} onChange={field.onChange} placeholder="Коротко о проекте" />
+            {errors.description?.message ? <p className="mt-1 text-xs text-destructive">{errors.description.message}</p> : null}
+          </div>
+        )}
+      />
+      <div className={sheetFooterClass}>
         <div>
           {onDelete ? (
             <Button
               type="button"
-              variant="ghost"
+              variant="secondary"
               onClick={() => {
                 void onDelete()
               }}
@@ -197,7 +233,7 @@ const ProjectForm = ({
             </Button>
           ) : null}
         </div>
-        <Button type="submit" disabled={isSubmitting}>
+        <Button type="submit" loading={isSubmitting}>
           {project ? 'Сохранить' : 'Создать проект'}
         </Button>
       </div>
@@ -306,7 +342,7 @@ export const ProjectsPage = () => {
           </Button>
         }
       />
-      <div className="px-5 py-4">
+      <div className="px-3 py-3 sm:px-5 sm:py-4">
         {projectsQuery.isLoading ? (
           <LoadingBlock />
         ) : projectsQuery.isError ? (
@@ -325,7 +361,8 @@ export const ProjectsPage = () => {
           <EmptyState title="Проектов пока нет" description="Создайте первый проект, чтобы привязывать к нему задачи и оплату." />
         ) : (
           <SectionGroup title="Список проектов">
-            <div className="divide-y divide-border">
+            <div className="overflow-x-auto">
+              <div className="min-w-[580px] divide-y divide-border">
               {projects.map((project) => (
                 <div key={project.id} className="grid h-9 grid-cols-[minmax(200px,1.5fr)_1fr_1fr_1fr_auto] items-center gap-3 px-3 text-xs">
                   <button
@@ -338,6 +375,11 @@ export const ProjectsPage = () => {
                   >
                     <ProjectDot color={project.color} />
                     <span className="truncate">{project.name}</span>
+                    {project.code ? (
+                      <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground">
+                        {project.code}
+                      </span>
+                    ) : null}
                   </button>
                   <div className="text-muted-foreground">{formatProjectPayment(project)}</div>
                   <div className="truncate text-muted-foreground">{project.description ? plainTextFromHtml(project.description) : '—'}</div>
@@ -369,6 +411,7 @@ export const ProjectsPage = () => {
                   </div>
                 </div>
               ))}
+              </div>
             </div>
           </SectionGroup>
         )}

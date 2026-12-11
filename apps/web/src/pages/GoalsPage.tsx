@@ -1,20 +1,19 @@
-import { zodResolver } from '@hookform/resolvers/zod'
+﻿import { zodResolver } from '@hookform/resolvers/zod'
 import { goalPayloadSchema, goalStepPayloadSchema, plainTextFromHtml, type Goal, type GoalPayload, type GoalStatus, type GoalStep, type GoalStepPayload } from '@luiza/shared'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { CheckCircle2, ChevronDown, ChevronRight, Circle, CornerDownRight, FileText, GripVertical, Pencil, Plus, Trash2 } from 'lucide-react'
+import { Calendar, CheckCircle2, ChevronDown, ChevronRight, Circle, CircleDot, CornerDownRight, FileText, GripVertical, Pencil, Plus, Trash2 } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Controller, useForm } from 'react-hook-form'
 import { useNavigate, useParams } from 'react-router-dom'
 import { z } from 'zod'
 import { DatePicker, DateTimePicker, Select } from '../components/form-controls'
+import { PropertyRow, sheetFooterClass, sheetTitleClass } from '../components/property-row'
 import { InlineStatusSelect, type StatusOption } from '../components/inline-controls'
 import { InlineRichTextEditor, RichTextEditor } from '../components/rich-text-editor'
 import {
   Button,
   ConfirmDeleteDialog,
   EmptyState,
-  Field,
-  Input,
   LoadingBlock,
   PageHeader,
   SectionGroup,
@@ -182,40 +181,42 @@ const GoalForm = ({
         ),
       )}
     >
-      <Field label="Название" error={errors.title?.message}>
-        <Input placeholder="Новая цель" {...register('title')} />
-      </Field>
-      <Field label="Описание" error={errors.description?.message}>
-        <Controller
-          control={control}
-          name="description"
-          render={({ field }) => (
-            <RichTextEditor value={field.value ?? ''} onChange={field.onChange} placeholder="Что значит достижение этой цели" />
-          )}
-        />
-      </Field>
-      <div className="grid grid-cols-2 gap-3">
-        <Field label="Целевая дата" error={errors.targetDate?.message}>
+      <div>
+        <input className={sheetTitleClass} placeholder="Новая цель" {...register('title')} />
+        {errors.title?.message ? <p className="mt-1 text-xs text-destructive">{errors.title.message}</p> : null}
+      </div>
+      <div className="space-y-0.5">
+        <PropertyRow icon={Calendar} label="Дата" error={errors.targetDate?.message}>
           <Controller
             control={control}
             name="targetDate"
             render={({ field }) => <DatePicker value={field.value} onChange={field.onChange} placeholder="Выберите дату" />}
           />
-        </Field>
-        <Field label="Статус" error={errors.status?.message}>
+        </PropertyRow>
+        <PropertyRow icon={CircleDot} label="Статус" error={errors.status?.message}>
           <Controller
             control={control}
             name="status"
             render={({ field }) => <Select value={field.value} onChange={field.onChange} options={goalStatusOptions} />}
           />
-        </Field>
+        </PropertyRow>
       </div>
-      <div className="flex items-center justify-between pt-2">
+      <Controller
+        control={control}
+        name="description"
+        render={({ field }) => (
+          <div>
+            <RichTextEditor value={field.value ?? ''} onChange={field.onChange} placeholder="Что значит достижение этой цели" />
+            {errors.description?.message ? <p className="mt-1 text-xs text-destructive">{errors.description.message}</p> : null}
+          </div>
+        )}
+      />
+      <div className={sheetFooterClass}>
         <div>
           {onDelete ? (
             <Button
               type="button"
-              variant="ghost"
+              variant="secondary"
               onClick={() => {
                 void onDelete()
               }}
@@ -224,7 +225,7 @@ const GoalForm = ({
             </Button>
           ) : null}
         </div>
-        <Button type="submit" disabled={isSubmitting}>
+        <Button type="submit" loading={isSubmitting}>
           {goal ? 'Сохранить' : 'Создать цель'}
         </Button>
       </div>
@@ -292,62 +293,65 @@ const GoalStepForm = ({
         ),
       )}
     >
-      <Field label={isSubstep ? 'Название подшага' : 'Название шага'} error={errors.title?.message}>
-        <Input placeholder={isSubstep ? 'Новый подшаг' : 'Новый шаг'} {...register('title')} />
-      </Field>
-      <Field label="Описание" error={errors.description?.message}>
-        <Controller
-          control={control}
-          name="description"
-          render={({ field }) => (
-            <RichTextEditor value={field.value ?? ''} onChange={field.onChange} placeholder="Детали, заметки, ссылки…" />
-          )}
-        />
-      </Field>
-      {canHaveParent && parentStepOptions.length > 0 ? (
-        <Field label="Родительский шаг" error={errors.parentStepId?.message}>
-          <Controller
-            control={control}
-            name="parentStepId"
-            render={({ field }) => (
-              <Select
-                value={field.value ?? 'none'}
-                onChange={field.onChange}
-                options={[{ value: 'none', label: 'Без родителя (основной шаг)' }, ...parentStepOptions]}
-              />
-            )}
-          />
-        </Field>
-      ) : null}
-      <div className="grid grid-cols-2 gap-3">
-        <Field label="Начало" error={errors.startAt?.message}>
-          <Controller
-            control={control}
-            name="startAt"
-            render={({ field }) => <DateTimePicker value={field.value} onChange={field.onChange} placeholder="Дата начала" />}
-          />
-        </Field>
-        <Field label="Конец" error={errors.endAt?.message}>
-          <Controller
-            control={control}
-            name="endAt"
-            render={({ field }) => <DateTimePicker value={field.value} onChange={field.onChange} placeholder="Дата окончания" />}
-          />
-        </Field>
+      <div>
+        <input className={sheetTitleClass} placeholder={isSubstep ? 'Новый подшаг' : 'Новый шаг'} {...register('title')} />
+        {errors.title?.message ? <p className="mt-1 text-xs text-destructive">{errors.title.message}</p> : null}
       </div>
-      <Field label="Статус" error={errors.status?.message}>
-        <Controller
-          control={control}
-          name="status"
-          render={({ field }) => <Select value={field.value} onChange={field.onChange} options={goalStatusOptions} />}
-        />
-      </Field>
-      <div className="flex items-center justify-between pt-2">
+      <div className="space-y-0.5">
+        {canHaveParent && parentStepOptions.length > 0 ? (
+          <PropertyRow icon={CornerDownRight} label="Родитель" error={errors.parentStepId?.message}>
+            <Controller
+              control={control}
+              name="parentStepId"
+              render={({ field }) => (
+                <Select
+                  value={field.value ?? 'none'}
+                  onChange={field.onChange}
+                  options={[{ value: 'none', label: 'Без родителя (основной шаг)' }, ...parentStepOptions]}
+                />
+              )}
+            />
+          </PropertyRow>
+        ) : null}
+        <PropertyRow icon={Calendar} label="Дата" error={errors.startAt?.message ?? errors.endAt?.message}>
+          <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1">
+            <Controller
+              control={control}
+              name="startAt"
+              render={({ field }) => <DateTimePicker value={field.value} onChange={field.onChange} placeholder="Начало" />}
+            />
+            <span className="text-muted-foreground">–</span>
+            <Controller
+              control={control}
+              name="endAt"
+              render={({ field }) => <DateTimePicker value={field.value} onChange={field.onChange} placeholder="Конец" />}
+            />
+          </div>
+        </PropertyRow>
+        <PropertyRow icon={CircleDot} label="Статус" error={errors.status?.message}>
+          <Controller
+            control={control}
+            name="status"
+            render={({ field }) => <Select value={field.value} onChange={field.onChange} options={goalStatusOptions} />}
+          />
+        </PropertyRow>
+      </div>
+      <Controller
+        control={control}
+        name="description"
+        render={({ field }) => (
+          <div>
+            <RichTextEditor value={field.value ?? ''} onChange={field.onChange} placeholder="Детали, заметки, ссылки…" />
+            {errors.description?.message ? <p className="mt-1 text-xs text-destructive">{errors.description.message}</p> : null}
+          </div>
+        )}
+      />
+      <div className={sheetFooterClass}>
         <div>
           {onDelete ? (
             <Button
               type="button"
-              variant="ghost"
+              variant="secondary"
               onClick={() => {
                 void onDelete()
               }}
@@ -356,7 +360,7 @@ const GoalStepForm = ({
             </Button>
           ) : null}
         </div>
-        <Button type="submit" disabled={isSubmitting}>
+        <Button type="submit" loading={isSubmitting}>
           {step ? 'Сохранить' : isSubstep ? 'Добавить подшаг' : 'Добавить шаг'}
         </Button>
       </div>
@@ -742,7 +746,7 @@ export const GoalsPage = () => {
           </Button>
         }
       />
-      <div className="grid flex-1 grid-cols-[260px_minmax(0,1fr)] gap-3 px-5 py-4">
+      <div className="grid flex-1 grid-cols-1 content-start gap-3 px-3 py-3 sm:px-5 sm:py-4 lg:content-stretch lg:grid-cols-[260px_minmax(0,1fr)]">
         <SectionGroup title="Список целей">
           {goalsQuery.isLoading ? (
             <LoadingBlock />
@@ -889,7 +893,8 @@ export const GoalsPage = () => {
                   <EmptyState title="Шагов пока нет" description="Добавьте первый шаг, чтобы декомпозировать цель." />
                 </div>
               ) : (
-                <div className="divide-y divide-border">
+                <div className="overflow-x-auto">
+                <div className="min-w-[600px] divide-y divide-border">
                   {rootSteps.map((step) => {
                     const substeps = substepsByParentId.get(step.id) ?? []
                     const doneSubsteps = substeps.filter((sub) => sub.status === 'completed').length
@@ -992,7 +997,7 @@ export const GoalsPage = () => {
                             </div>
                           </div>
                           <div className="truncate text-muted-foreground">
-                            {step.startAt ? `${formatDateTimeLabel(step.startAt)} — ${formatDateTimeLabel(step.endAt)}` : 'Без срока'}
+                            {step.startAt ? `${formatDateTimeLabel(step.startAt)} – ${formatDateTimeLabel(step.endAt)}` : 'Без срока'}
                           </div>
                           <div>
                             <InlineStatusSelect
@@ -1075,7 +1080,7 @@ export const GoalsPage = () => {
                                       void reorderSteps(step.id, fromId, substep.id)
                                     }}
                                     className={cn(
-                                      'grid min-h-10 items-center gap-3 px-5 py-1.5 text-[12.5px]',
+                                      'grid min-h-12 items-center gap-3 px-5 py-2 text-[13px]',
                                       stepRowColumns,
                                       dragOverStepId === substep.id && 'bg-accent',
                                     )}
@@ -1097,27 +1102,27 @@ export const GoalsPage = () => {
                                       }}
                                       className="flex cursor-grab items-center justify-center text-muted-foreground/50 hover:text-muted-foreground active:cursor-grabbing"
                                     >
-                                      <GripVertical className="h-3.5 w-3.5" />
+                                      <GripVertical className="h-4 w-4" />
                                     </button>
-                                    <button
-                                      type="button"
-                                      onClick={() =>
-                                        toggleStepStatus.mutate({
-                                          stepId: substep.id,
-                                          nextStatus: substep.status === 'completed' ? 'not_started' : 'completed',
-                                        })
-                                      }
-                                      className="flex h-4 w-4 items-center justify-center text-muted-foreground"
-                                      aria-label="Переключить статус подшага"
-                                    >
-                                      {substep.status === 'completed' ? (
-                                        <CheckCircle2 className="h-3.5 w-3.5 text-primary" />
-                                      ) : (
-                                        <Circle className="h-3.5 w-3.5" />
-                                      )}
-                                    </button>
-                                    <div className="flex min-w-0 items-center gap-1.5 pl-4">
-                                      <CornerDownRight className="h-3.5 w-3.5 shrink-0 text-muted-foreground/70" />
+                                    <span />
+                                    <div className="flex min-w-0 items-center gap-1.5">
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          toggleStepStatus.mutate({
+                                            stepId: substep.id,
+                                            nextStatus: substep.status === 'completed' ? 'not_started' : 'completed',
+                                          })
+                                        }
+                                        className="flex h-4 w-4 shrink-0 items-center justify-center text-muted-foreground"
+                                        aria-label="Переключить статус подшага"
+                                      >
+                                        {substep.status === 'completed' ? (
+                                          <CheckCircle2 className="h-4 w-4 text-primary" />
+                                        ) : (
+                                          <Circle className="h-4 w-4" />
+                                        )}
+                                      </button>
                                       <button
                                         type="button"
                                         onClick={() => {
@@ -1126,7 +1131,7 @@ export const GoalsPage = () => {
                                           setIsStepSheetOpen(true)
                                         }}
                                         className={cn(
-                                          'truncate text-left transition-colors hover:text-foreground/75',
+                                          'min-w-0 flex-1 truncate text-left transition-colors hover:text-foreground/75',
                                           substep.status === 'completed' && 'text-muted-foreground line-through',
                                         )}
                                       >
@@ -1141,11 +1146,11 @@ export const GoalsPage = () => {
                                         )}
                                         title={subHasDescription ? 'Показать/скрыть описание' : 'Добавить описание'}
                                       >
-                                        <FileText className="h-3 w-3" />
+                                        <FileText className="h-3.5 w-3.5" />
                                       </button>
                                     </div>
                                     <div className="truncate text-muted-foreground">
-                                      {substep.startAt ? `${formatDateTimeLabel(substep.startAt)} — ${formatDateTimeLabel(substep.endAt)}` : 'Без срока'}
+                                      {substep.startAt ? `${formatDateTimeLabel(substep.startAt)} – ${formatDateTimeLabel(substep.endAt)}` : 'Без срока'}
                                     </div>
                                     <div>
                                       <InlineStatusSelect
@@ -1165,7 +1170,7 @@ export const GoalsPage = () => {
                                         }}
                                         className="rounded-lg p-1.5 text-muted-foreground hover:bg-background"
                                       >
-                                        <Pencil className="h-3.5 w-3.5" />
+                                        <Pencil className="h-4 w-4" />
                                       </button>
                                       <button
                                         type="button"
@@ -1173,7 +1178,7 @@ export const GoalsPage = () => {
                                         onClick={() => setPendingDelete({ kind: 'step', id: substep.id })}
                                         className="rounded-lg p-1.5 text-muted-foreground hover:bg-background"
                                       >
-                                        <Trash2 className="h-3.5 w-3.5" />
+                                        <Trash2 className="h-4 w-4" />
                                       </button>
                                     </div>
                                   </div>
@@ -1199,13 +1204,14 @@ export const GoalsPage = () => {
                     )
                   })}
                 </div>
+                </div>
               )}
             </SectionGroup>
           </div>
         )}
       </div>
       <Sheet open={isGoalSheetOpen} onOpenChange={(open) => { if (!open) setIsGoalSheetOpen(false) }}>
-        <SheetContent className="overflow-y-auto sm:max-w-md">
+        <SheetContent className="overflow-y-auto sm:max-w-lg">
           <SheetHeader>
             <SheetTitle>{goalSheet ? 'Редактировать цель' : 'Новая цель'}</SheetTitle>
           </SheetHeader>
@@ -1234,7 +1240,7 @@ export const GoalsPage = () => {
           }
         }}
       >
-        <SheetContent className="overflow-y-auto sm:max-w-md">
+        <SheetContent className="overflow-y-auto sm:max-w-lg">
           <SheetHeader>
             <SheetTitle>
               {stepSheet

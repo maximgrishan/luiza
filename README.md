@@ -36,6 +36,8 @@
 
 ## Запуск
 
+Нужны Node 20+, pnpm 11 и файлы `apps/web/.env`, `apps/api/.env` (шаблоны рядом: `.env.example`).
+
 ```bash
 pnpm install
 pnpm dev
@@ -48,22 +50,40 @@ pnpm dev:web
 pnpm dev:api
 ```
 
-- Web: `http://localhost:5173`
+- Web: `http://localhost:5173` (проксирует `/api` на API)
 - API: `http://localhost:3001`
 
-## Переменные окружения
-
-Рабочие `.env` уже созданы локально.
-
-Шаблоны:
-
-- `apps/web/.env.example`
-- `apps/api/.env.example`
-
-## Полезные команды
+## Команды
 
 ```bash
-pnpm build
-pnpm lint
-supabase db push
+pnpm install          # зависимости
+pnpm dev              # web + api вместе
+pnpm dev:web          # только Vite
+pnpm dev:api          # только Express
+pnpm check            # TypeScript без сборки
+pnpm lint             # eslint / tsc --noEmit
+pnpm build            # прод-сборка в dist/ (+ dist/api)
+pnpm --filter web preview   # локально посмотреть собранный web
 ```
+
+Supabase (из корня репо, нужен [CLI](https://supabase.com/docs/guides/cli)):
+
+```bash
+npx supabase login
+npx supabase link --project-ref tgunkjvwmedbonkiduek
+npx supabase db push              # накатить миграции из supabase/migrations
+npx supabase migration new имя    # новый файл миграции
+npx supabase db diff              # черновик SQL от текущей удалённой схемы
+```
+
+## Релиз
+
+1. Если менялась схема — положить SQL в `supabase/migrations` и выполнить `npx supabase db push`.
+2. Если новый домен — в `apps/api/.env` выставить `CORS_ORIGIN` на прод-origin веба, ключи не коммитить.
+3. Прогнать `pnpm check` и `pnpm build`.
+4. Выкатить содержимое `dist/`:
+   - статика веба — файлы в `dist/` (кроме папки `api`);
+   - API — `dist/api` (`node --disable-wasm-trap-handler index.js` или `pnpm start` внутри этой папки), на хосте нужны `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `PORT`, `CORS_ORIGIN`.
+5. Веб должен ходить на тот же origin с `/api` (как в dev через прокси) либо API должен быть доступен с правильным CORS.
+
+Пользователей по-прежнему заводят в Dashboard: `Authentication → Users → Add user`.

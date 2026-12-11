@@ -11,13 +11,28 @@ import type {
   ScheduleEntry,
   ScheduleEntryPayload,
   ScheduleEntryUpdate,
+  ScheduleTimeEntry,
+  ScheduleTimeEntryPayload,
+  ScheduleTimeEntryUpdate,
   Task,
   TaskPayload,
+  TaskTimeEntry,
+  TaskTimeEntryPayload,
+  TaskTimeEntryUpdate,
   TaskUpdate,
+  Note,
+  NoteItem,
+  NoteItemPayload,
+  NoteItemUpdate,
+  NotePayload,
+  NoteTag,
+  NoteTagPayload,
+  NoteTagUpdate,
+  NoteUpdate,
 } from '@luiza/shared'
 import { supabase } from './supabase'
 
-type HttpMethod = 'GET' | 'POST' | 'PATCH' | 'DELETE'
+type HttpMethod = 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE'
 
 type RequestOptions = {
   method?: HttpMethod
@@ -114,6 +129,33 @@ const getAccessToken = async () => {
 
 export const api = {
   getMe: () => request<{ user: { id: string; email: string | null } }>('/api/me'),
+  uploadImage: async (file: Blob, allowRefresh = true): Promise<{ url: string }> => {
+    const accessToken = await getAccessToken()
+    const response = await fetch('/api/uploads/image', {
+      method: 'POST',
+      headers: {
+        'Content-Type': file.type || 'image/png',
+        ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}),
+      },
+      body: file,
+    })
+
+    if (response.status === 401 && allowRefresh) {
+      cachedToken = null
+      cachedTokenExpiresAt = 0
+      const refreshedToken = await refreshAccessToken()
+      if (refreshedToken) {
+        return api.uploadImage(file, false)
+      }
+      await supabase.auth.signOut()
+    }
+
+    const payload = (await response.json()) as { url?: string; error?: string }
+    if (!response.ok || !payload.url) {
+      throw new Error(payload.error ?? 'Не удалось загрузить изображение')
+    }
+    return { url: payload.url }
+  },
   listProjects: (archived = false) =>
     request<{ items: Project[] }>(`/api/projects?archived=${archived ? 'true' : 'false'}`),
   createProject: (body: ProjectPayload) => request<{ item: Project }>('/api/projects', { method: 'POST', body }),
@@ -124,6 +166,20 @@ export const api = {
   createTask: (body: TaskPayload) => request<{ item: Task }>('/api/tasks', { method: 'POST', body }),
   updateTask: (id: string, body: TaskUpdate) => request<{ item: Task }>(`/api/tasks/${id}`, { method: 'PATCH', body }),
   deleteTask: (id: string) => request<void>(`/api/tasks/${id}`, { method: 'DELETE' }),
+  listTaskTimeEntries: (taskId: string) =>
+    request<{ items: TaskTimeEntry[] }>(`/api/tasks/${taskId}/time-entries`),
+  startTaskTimer: (taskId: string) =>
+    request<{ item: TaskTimeEntry; stoppedEntries: TaskTimeEntry[] }>(`/api/tasks/${taskId}/timer/start`, {
+      method: 'POST',
+    }),
+  stopTaskTimer: (taskId: string) =>
+    request<{ item: TaskTimeEntry }>(`/api/tasks/${taskId}/timer/stop`, { method: 'POST' }),
+  createTaskTimeEntry: (taskId: string, body: TaskTimeEntryPayload) =>
+    request<{ item: TaskTimeEntry }>(`/api/tasks/${taskId}/time-entries`, { method: 'POST', body }),
+  updateTaskTimeEntry: (taskId: string, id: string, body: TaskTimeEntryUpdate) =>
+    request<{ item: TaskTimeEntry }>(`/api/tasks/${taskId}/time-entries/${id}`, { method: 'PATCH', body }),
+  deleteTaskTimeEntry: (taskId: string, id: string) =>
+    request<void>(`/api/tasks/${taskId}/time-entries/${id}`, { method: 'DELETE' }),
   listSchedule: (from: string, to: string) =>
     request<{ items: ScheduleEntry[] }>(`/api/schedule?from=${from}&to=${to}`),
   createScheduleEntry: (body: ScheduleEntryPayload) =>
@@ -131,6 +187,20 @@ export const api = {
   updateScheduleEntry: (id: string, body: ScheduleEntryUpdate) =>
     request<{ item: ScheduleEntry }>(`/api/schedule/${id}`, { method: 'PATCH', body }),
   deleteScheduleEntry: (id: string) => request<void>(`/api/schedule/${id}`, { method: 'DELETE' }),
+  listScheduleTimeEntries: (entryId: string) =>
+    request<{ items: ScheduleTimeEntry[] }>(`/api/schedule/${entryId}/time-entries`),
+  startScheduleTimer: (entryId: string) =>
+    request<{ item: ScheduleTimeEntry; stoppedEntries: ScheduleTimeEntry[] }>(`/api/schedule/${entryId}/timer/start`, {
+      method: 'POST',
+    }),
+  stopScheduleTimer: (entryId: string) =>
+    request<{ item: ScheduleTimeEntry }>(`/api/schedule/${entryId}/timer/stop`, { method: 'POST' }),
+  createScheduleTimeEntry: (entryId: string, body: ScheduleTimeEntryPayload) =>
+    request<{ item: ScheduleTimeEntry }>(`/api/schedule/${entryId}/time-entries`, { method: 'POST', body }),
+  updateScheduleTimeEntry: (entryId: string, id: string, body: ScheduleTimeEntryUpdate) =>
+    request<{ item: ScheduleTimeEntry }>(`/api/schedule/${entryId}/time-entries/${id}`, { method: 'PATCH', body }),
+  deleteScheduleTimeEntry: (entryId: string, id: string) =>
+    request<void>(`/api/schedule/${entryId}/time-entries/${id}`, { method: 'DELETE' }),
   listGoals: (archived = false) =>
     request<{ items: Goal[] }>(`/api/goals?archived=${archived ? 'true' : 'false'}`),
   getGoal: (id: string) => request<{ item: Goal }>(`/api/goals/${id}`),
@@ -146,4 +216,24 @@ export const api = {
     request<{ item: GoalStep }>(`/api/goals/${goalId}/steps/${id}`, { method: 'PATCH', body }),
   deleteGoalStep: (goalId: string, id: string) =>
     request<void>(`/api/goals/${goalId}/steps/${id}`, { method: 'DELETE' }),
+  listNotes: (archived = false) =>
+    request<{ items: Note[] }>(`/api/notes?archived=${archived ? 'true' : 'false'}`),
+  createNote: (body: NotePayload) => request<{ item: Note }>('/api/notes', { method: 'POST', body }),
+  updateNote: (id: string, body: NoteUpdate) => request<{ item: Note }>(`/api/notes/${id}`, { method: 'PATCH', body }),
+  deleteNote: (id: string, permanent = false) =>
+    request<void>(`/api/notes/${id}${permanent ? '?permanent=true' : ''}`, { method: 'DELETE' }),
+  restoreNote: (id: string) => request<{ item: Note }>(`/api/notes/${id}/restore`, { method: 'POST' }),
+  setNoteTags: (id: string, tagIds: string[]) =>
+    request<{ item: Note }>(`/api/notes/${id}/tags`, { method: 'PUT', body: { tagIds } }),
+  createNoteItem: (noteId: string, body: NoteItemPayload) =>
+    request<{ item: NoteItem }>(`/api/notes/${noteId}/items`, { method: 'POST', body }),
+  updateNoteItem: (noteId: string, id: string, body: NoteItemUpdate) =>
+    request<{ item: NoteItem }>(`/api/notes/${noteId}/items/${id}`, { method: 'PATCH', body }),
+  deleteNoteItem: (noteId: string, id: string) =>
+    request<void>(`/api/notes/${noteId}/items/${id}`, { method: 'DELETE' }),
+  listNoteTags: () => request<{ items: NoteTag[] }>('/api/note-tags'),
+  createNoteTag: (body: NoteTagPayload) => request<{ item: NoteTag }>('/api/note-tags', { method: 'POST', body }),
+  updateNoteTag: (id: string, body: NoteTagUpdate) =>
+    request<{ item: NoteTag }>(`/api/note-tags/${id}`, { method: 'PATCH', body }),
+  deleteNoteTag: (id: string) => request<void>(`/api/note-tags/${id}`, { method: 'DELETE' }),
 }

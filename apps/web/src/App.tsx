@@ -12,6 +12,7 @@ import { ProjectsPage } from './pages/ProjectsPage'
 import { SchedulePage } from './pages/SchedulePage'
 import { GoalsPage } from './pages/GoalsPage'
 import { ArchivePage } from './pages/ArchivePage'
+import { NotesPage } from './pages/NotesPage'
 
 const ProtectedLayout = ({ session }: { session: Session }) => {
   const navigate = useNavigate()
@@ -65,6 +66,7 @@ const AppRoutes = ({ session, refreshSession }: { session: Session | null; refre
         <Route path="/schedule" element={<SchedulePage />} />
         <Route path="/goals" element={<GoalsPage />} />
         <Route path="/goals/:goalId" element={<GoalsPage />} />
+        <Route path="/notes" element={<NotesPage />} />
         <Route path="/archive" element={<ArchivePage />} />
       </Route>
     </Routes>
