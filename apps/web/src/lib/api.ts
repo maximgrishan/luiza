@@ -1,4 +1,5 @@
 import type {
+  AuthCredentials,
   Goal,
   GoalPayload,
   GoalStep,
@@ -30,7 +31,7 @@ import type {
   NoteTagUpdate,
   NoteUpdate,
 } from '@luiza/shared'
-import { supabase } from './supabase'
+import { type AuthSession, readSession, subscribeSession, writeSession } from './supabase'
 
 type HttpMethod = 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE'
 
@@ -59,7 +60,7 @@ const request = async <T>(path: string, options: RequestOptions = {}, allowRefre
       return request<T>(path, options, false)
     }
 
-    await supabase.auth.signOut()
+    writeSession(null)
   }
 
   if (response.status === 204) {
@@ -86,7 +87,7 @@ const setCachedSession = (session: { access_token: string; expires_at?: number }
   cachedTokenExpiresAt = (session?.expires_at ?? 0) * 1000
 }
 
-supabase.auth.onAuthStateChange((_event, session) => {
+subscribeSession((session) => {
   setCachedSession(session)
 })
 
@@ -96,9 +97,26 @@ const refreshAccessToken = async (): Promise<string | null> => {
   }
 
   refreshInFlight = (async () => {
-    const { data } = await supabase.auth.refreshSession()
-    setCachedSession(data.session)
-    return data.session?.access_token ?? null
+    const current = readSession()
+    if (!current?.refresh_token) {
+      writeSession(null)
+      return null
+    }
+
+    const response = await fetch('/api/auth/refresh', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ refresh_token: current.refresh_token }),
+    })
+    const payload = (await response.json()) as { session?: AuthSession; error?: string }
+
+    if (!response.ok || !payload.session) {
+      writeSession(null)
+      return null
+    }
+
+    writeSession(payload.session)
+    return payload.session.access_token
   })().finally(() => {
     refreshInFlight = null
   })
@@ -111,8 +129,7 @@ const getAccessToken = async () => {
     return cachedToken
   }
 
-  const { data } = await supabase.auth.getSession()
-  const session = data.session
+  const session = readSession()
   if (!session) {
     setCachedSession(null)
     return null
@@ -128,6 +145,22 @@ const getAccessToken = async () => {
 }
 
 export const api = {
+  signIn: async (body: AuthCredentials) => {
+    const response = await fetch('/api/auth/sign-in', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    })
+    const payload = (await response.json()) as { session?: AuthSession; error?: string }
+    if (!response.ok || !payload.session) {
+      throw new Error(payload.error ?? 'Unable to sign in')
+    }
+    writeSession(payload.session)
+    return payload.session
+  },
+  signOut: () => {
+    writeSession(null)
+  },
   getMe: () => request<{ user: { id: string; email: string | null } }>('/api/me'),
   uploadImage: async (file: Blob, allowRefresh = true): Promise<{ url: string }> => {
     const accessToken = await getAccessToken()
@@ -147,7 +180,7 @@ export const api = {
       if (refreshedToken) {
         return api.uploadImage(file, false)
       }
-      await supabase.auth.signOut()
+      writeSession(null)
     }
 
     const payload = (await response.json()) as { url?: string; error?: string }
