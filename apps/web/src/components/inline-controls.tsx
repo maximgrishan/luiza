@@ -81,9 +81,9 @@ export function InlineEstimatePopover({
 
   const handleSubmit = (event: React.FormEvent) => {
     event.preventDefault()
-    const safeHours = Math.max(0, Math.min(24, Number.isFinite(hours) ? hours : 0))
-    const safeMins = Math.max(0, Math.min(59, Number.isFinite(mins) ? mins : 0))
-    const total = Math.min(1440, safeHours * 60 + safeMins)
+    const safeHours = Math.max(0, Number.isFinite(hours) ? Math.floor(hours) : 0)
+    const safeMins = Math.max(0, Math.min(59, Number.isFinite(mins) ? Math.floor(mins) : 0))
+    const total = safeHours * 60 + safeMins
     onSave(total > 0 ? total : null)
     setOpen(false)
   }
@@ -95,7 +95,7 @@ export function InlineEstimatePopover({
           type="button"
           onClick={(event) => event.stopPropagation()}
           className={cn(
-            'rounded-md px-1.5 py-0.5 text-left text-[13px] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground',
+            'inline-flex h-6 items-center rounded-md px-1.5 text-left text-[13px] leading-none text-muted-foreground transition-colors hover:bg-muted hover:text-foreground',
             className,
           )}
           title="Изменить оценку времени"
@@ -112,8 +112,8 @@ export function InlineEstimatePopover({
               <Input
                 type="number"
                 min={0}
-                max={24}
-                value={hours}
+                placeholder="0"
+                value={hours === 0 ? '' : hours}
                 onChange={(event) => setHours(event.target.value === '' ? 0 : Number(event.target.value))}
                 className="h-8"
               />
@@ -124,7 +124,8 @@ export function InlineEstimatePopover({
                 type="number"
                 min={0}
                 max={59}
-                value={mins}
+                placeholder="0"
+                value={mins === 0 ? '' : mins}
                 onChange={(event) => setMins(event.target.value === '' ? 0 : Number(event.target.value))}
                 className="h-8"
               />
