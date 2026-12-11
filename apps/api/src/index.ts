@@ -29,6 +29,7 @@ import {
   type TaskUpdate,
 } from '@luiza/shared'
 import { createClient } from '@supabase/supabase-js'
+import ws from 'ws'
 import { z } from 'zod'
 
 const envSchema = z.object({
@@ -44,6 +45,9 @@ const supabase = createClient(env.SUPABASE_URL, env.SUPABASE_SERVICE_ROLE_KEY, {
   auth: {
     autoRefreshToken: false,
     persistSession: false,
+  },
+  realtime: {
+    transport: ws as never,
   },
 })
 
@@ -1204,5 +1208,5 @@ app.use((error: unknown, _request: Request, response: Response, _next: NextFunct
 })
 
 app.listen(env.PORT, () => {
-  console.log(`API listening on http://localhost:${env.PORT}`)
+  console.log(`API listening on :${env.PORT}`)
 })

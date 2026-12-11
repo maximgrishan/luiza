@@ -10,3 +10,9 @@ supabase/.branches
 supabase/.temp
 apps/web/.vercel
 .back/
+*.zip
+*.rar
+*.7z
+*.tar
+*.tar.gz
+*.tgz

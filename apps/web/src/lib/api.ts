@@ -17,12 +17,6 @@ import type {
 } from '@luiza/shared'
 import { supabase } from './supabase'
 
-const apiUrl = import.meta.env.VITE_API_URL
-
-if (!apiUrl) {
-  throw new Error('Missing VITE_API_URL')
-}
-
 type HttpMethod = 'GET' | 'POST' | 'PATCH' | 'DELETE'
 
 type RequestOptions = {
@@ -33,7 +27,7 @@ type RequestOptions = {
 const request = async <T>(path: string, options: RequestOptions = {}, allowRefresh = true): Promise<T> => {
   const accessToken = await getAccessToken()
 
-  const response = await fetch(`${apiUrl}${path}`, {
+  const response = await fetch(path, {
     method: options.method ?? 'GET',
     headers: {
       'Content-Type': 'application/json',
