@@ -170,6 +170,7 @@ const GoalForm = ({
 
   return (
     <form
+      noValidate
       className="space-y-4"
       onSubmit={handleSubmit(async (values) =>
         onSubmit(
@@ -280,6 +281,7 @@ const GoalStepForm = ({
 
   return (
     <form
+      noValidate
       className="space-y-4"
       onSubmit={handleSubmit(async (values) =>
         onSubmit(

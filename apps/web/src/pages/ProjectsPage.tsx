@@ -117,6 +117,7 @@ const ProjectForm = ({
 
   return (
     <form
+      noValidate
       className="space-y-4"
       onSubmit={handleSubmit(async (values) =>
         onSubmit(

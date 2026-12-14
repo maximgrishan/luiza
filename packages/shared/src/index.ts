@@ -3,7 +3,7 @@ import { z } from 'zod'
 export const plainTextFromHtml = (value: string) => value.replace(/<[^>]*>/g, '').replace(/&nbsp;/g, ' ').trim()
 export const hasRichContent = (value: string) => plainTextFromHtml(value).length > 0 || /<img\b/i.test(value)
 
-const richTextSchema = z.string().max(32000)
+const richTextSchema = z.string().max(32000, 'Текст слишком длинный')
 const requiredRichTextSchema = richTextSchema.refine((value) => hasRichContent(value), 'Введите текст')
 
 export const paymentTypeSchema = z.enum(['hourly', 'fixed', 'none'])
@@ -25,6 +25,7 @@ export const projectCodeSchema = z
 export const formatTaskCode = (task: { taskNumber: number }, project?: { code?: string | null } | null) =>
   project?.code ? `${project.code}-${task.taskNumber}` : `#${task.taskNumber}`
 export const dateSchema = z.iso.date()
+export const timeOfDaySchema = z.string().regex(/^([01][0-9]|2[0-3]):[0-5][0-9]$/, 'Укажите время в формате ЧЧ:ММ')
 export const dateTimeSchema = z.iso.datetime({ offset: true })
 export const moneySchema = z.number().finite().nonnegative()
 export const optionalMoneySchema = moneySchema.nullable()
@@ -193,14 +194,14 @@ export const taskTimeEntrySchema = z.object({
 export const taskTimeEntryPayloadSchema = z.object({
   startedAt: dateTimeSchema,
   durationSeconds: z.number().int().positive('Укажите длительность больше 0'),
-  note: z.string().trim().max(500).optional().nullable(),
+  note: z.string().trim().max(500, 'Комментарий слишком длинный').optional().nullable(),
 })
 
 export const taskTimeEntryUpdateSchema = z
   .object({
     startedAt: dateTimeSchema.optional(),
     durationSeconds: z.number().int().positive('Укажите длительность больше 0').optional(),
-    note: z.string().trim().max(500).optional().nullable(),
+    note: z.string().trim().max(500, 'Комментарий слишком длинный').optional().nullable(),
   })
   .refine((value) => Object.keys(value).length > 0, 'Нужно изменить хотя бы одно поле')
 
@@ -219,7 +220,11 @@ export const scheduleEntrySchema = z.object({
   id: idSchema,
   userId: idSchema,
   entryDate: dateSchema,
+  endDate: dateSchema.nullable(),
+  startTime: timeOfDaySchema.nullable(),
+  endTime: timeOfDaySchema.nullable(),
   content: requiredRichTextSchema,
+  notes: nullableString,
   taskId: idSchema.nullable(),
   status: scheduleStatusSchema,
   plannedMinutes: z.number().int().min(0).nullable(),
@@ -230,18 +235,38 @@ export const scheduleEntrySchema = z.object({
   updatedAt: dateTimeSchema,
 })
 
-export const scheduleEntryPayloadSchema = z.object({
+const scheduleEntryPayloadBaseSchema = z.object({
   entryDate: dateSchema,
+  endDate: dateSchema.nullable().optional(),
+  startTime: timeOfDaySchema.nullable().optional(),
+  endTime: timeOfDaySchema.nullable().optional(),
   content: requiredRichTextSchema,
+  notes: richTextSchema.optional().nullable(),
   taskId: idSchema.nullable().optional(),
   status: scheduleStatusSchema.default('not_started'),
   plannedMinutes: z.number().int().min(0).nullable().optional(),
   sortOrder: z.number().int().optional(),
 })
 
-export const scheduleEntryUpdateSchema = scheduleEntryPayloadSchema
+const refineScheduleDates = (
+  value: { entryDate?: string; endDate?: string | null },
+  ctx: z.RefinementCtx,
+) => {
+  if (value.entryDate && value.endDate && value.endDate < value.entryDate) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['endDate'],
+      message: 'Дата окончания должна быть не раньше даты начала',
+    })
+  }
+}
+
+export const scheduleEntryPayloadSchema = scheduleEntryPayloadBaseSchema.superRefine(refineScheduleDates)
+
+export const scheduleEntryUpdateSchema = scheduleEntryPayloadBaseSchema
   .extend({ status: scheduleStatusSchema.optional() })
   .partial()
+  .superRefine(refineScheduleDates)
   .refine((value) => Object.keys(value).length > 0, 'Нужно изменить хотя бы одно поле')
 
 export const scheduleTimeEntrySchema = z.object({
@@ -335,8 +360,12 @@ export const goalStepUpdateSchema = goalStepPayloadBaseSchema
   .refine((value) => Object.keys(value).length > 0, 'Нужно изменить хотя бы одно поле')
 
 export const authCredentialsSchema = z.object({
-  email: z.email(),
-  password: z.string().min(6).max(128),
+  email: z.string().trim().min(1, 'Введите email').pipe(z.email('Введите корректный email')),
+  password: z
+    .string()
+    .min(1, 'Введите пароль')
+    .min(6, 'Пароль должен содержать минимум 6 символов')
+    .max(128, 'Пароль слишком длинный'),
 })
 
 export const noteTagSchema = z.object({
@@ -448,3 +477,21 @@ export type NoteItemUpdate = z.infer<typeof noteItemUpdateSchema>
 export type Note = z.infer<typeof noteSchema>
 export type NotePayload = z.infer<typeof notePayloadSchema>
 export type NoteUpdate = z.infer<typeof noteUpdateSchema>
+
+export type ActiveTimerInfo =
+  | {
+      kind: 'task'
+      id: string
+      title: string
+      code: string
+      timerStartedAt: string
+      trackedSeconds: number
+    }
+  | {
+      kind: 'schedule'
+      id: string
+      title: string
+      entryDate: string
+      timerStartedAt: string
+      trackedSeconds: number
+    }

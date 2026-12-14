@@ -1,5 +1,5 @@
 import { zodResolver } from '@hookform/resolvers/zod'
-import type { PaymentType, Project, Task, TaskPaymentStatus, TaskStatus, TaskTimeEntry, TaskUpdate } from '@luiza/shared'
+import type { ActiveTimerInfo, PaymentType, Project, Task, TaskPaymentStatus, TaskStatus, TaskTimeEntry, TaskUpdate } from '@luiza/shared'
 import { formatTaskCode, plainTextFromHtml, taskPayloadSchema } from '@luiza/shared'
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { differenceInCalendarDays } from 'date-fns'
@@ -289,6 +289,7 @@ const TaskForm = ({
 
   return (
     <form
+      noValidate
       className="space-y-4"
       onSubmit={handleSubmit(async (values) => {
         await onSubmit(values, draftSubtasks)
@@ -1105,11 +1106,26 @@ export const TasksPage = () => {
     mutationFn: (taskId: string) => api.startTaskTimer(taskId),
     onMutate: async (taskId) => {
       const snapshots = queryClient.getQueriesData<{ items: Task[] }>({ queryKey: ['tasks'] })
+      const prevActiveTimer = queryClient.getQueryData<{ active: ActiveTimerInfo | null }>(['active-timer'])
       const nowMs = Date.now()
       const nowIso = new Date(nowMs).toISOString()
 
       clearAllLocalTimerStarts()
       registerLocalTimerStart(taskId, nowMs)
+
+      const targetTask = allTasks.find((t) => t.id === taskId)
+      if (targetTask) {
+        queryClient.setQueryData<{ active: ActiveTimerInfo | null }>(['active-timer'], {
+          active: {
+            kind: 'task',
+            id: targetTask.id,
+            title: targetTask.title,
+            code: formatTaskCode(targetTask, projectMap.get(targetTask.projectId)),
+            timerStartedAt: nowIso,
+            trackedSeconds: targetTask.trackedSeconds,
+          },
+        })
+      }
 
       updateTasksCache((items) =>
         items.map((item) => {
@@ -1124,11 +1140,14 @@ export const TasksPage = () => {
         }),
       )
       void queryClient.cancelQueries({ queryKey: ['tasks'] })
-      return { snapshots }
+      return { snapshots, prevActiveTimer }
     },
     onError: (_err, taskId, context) => {
       clearLocalTimerStart(taskId)
       context?.snapshots.forEach(([key, data]) => queryClient.setQueryData(key, data))
+      if (context?.prevActiveTimer !== undefined) {
+        queryClient.setQueryData(['active-timer'], context.prevActiveTimer)
+      }
     },
     onSuccess: ({ item, stoppedEntries }) => {
       queryClient.setQueryData<{ items: TaskTimeEntry[] }>(['task-time-entries', item.taskId], (old) =>
@@ -1145,8 +1164,8 @@ export const TasksPage = () => {
   const stopTimer = useMutation({
     mutationFn: (taskId: string) => api.stopTaskTimer(taskId),
     onMutate: async (taskId) => {
-      await queryClient.cancelQueries({ queryKey: ['tasks'] })
       const snapshots = queryClient.getQueriesData<{ items: Task[] }>({ queryKey: ['tasks'] })
+      const prevActiveTimer = queryClient.getQueryData<{ active: ActiveTimerInfo | null }>(['active-timer'])
       const nowMs = Date.now()
       const optimisticElapsed = Math.max(
         1,
@@ -1158,6 +1177,7 @@ export const TasksPage = () => {
       )
       const baseTracked = allTasks.find((t) => t.id === taskId)?.trackedSeconds ?? 0
       clearLocalTimerStart(taskId)
+      queryClient.setQueryData<{ active: ActiveTimerInfo | null }>(['active-timer'], { active: null })
 
       updateTasksCache((items) =>
         items.map((item) => {
@@ -1165,10 +1185,14 @@ export const TasksPage = () => {
           return { ...item, timerStartedAt: null, trackedSeconds: baseTracked + optimisticElapsed }
         }),
       )
-      return { snapshots, baseTracked }
+      void queryClient.cancelQueries({ queryKey: ['tasks'] })
+      return { snapshots, baseTracked, prevActiveTimer }
     },
     onError: (_err, _taskId, context) => {
       context?.snapshots.forEach(([key, data]) => queryClient.setQueryData(key, data))
+      if (context?.prevActiveTimer !== undefined) {
+        queryClient.setQueryData(['active-timer'], context.prevActiveTimer)
+      }
     },
     onSuccess: ({ item }, taskId, context) => {
       const baseTracked = context?.baseTracked ?? 0
@@ -1176,12 +1200,26 @@ export const TasksPage = () => {
         items.map((t) => (t.id === taskId ? { ...t, timerStartedAt: null, trackedSeconds: baseTracked + item.durationSeconds } : t)),
       )
       queryClient.setQueryData<{ items: TaskTimeEntry[] }>(['task-time-entries', item.taskId], (old) => {
-        if (!old) return { items: [item] }
+        if (!old) return old
         const filtered = old.items.filter((e) => e.id !== item.id && e.endedAt !== null)
         return { items: [item, ...filtered] }
       })
     },
   })
+
+  useEffect(() => {
+    const targetTaskId = searchParams.get('taskId')
+    if (!targetTaskId) return
+    const found = allTasks.find((task) => task.id === targetTaskId)
+    if (found) {
+      setSheetTaskId(found.id)
+      setNewSubtaskParentId(null)
+      setIsSheetOpen(true)
+      const next = new URLSearchParams(searchParams)
+      next.delete('taskId')
+      setSearchParams(next, { replace: true })
+    }
+  }, [searchParams, allTasks, setSearchParams])
 
   const projects = projectsQuery.data?.items ?? []
   const projectMap = useMemo(() => new Map(projects.map((project) => [project.id, project])), [projects])
