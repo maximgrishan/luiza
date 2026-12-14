@@ -7,7 +7,6 @@ import type {
   ScheduleEntryUpdate,
   ScheduleTimeEntry,
   Task,
-  TaskTimeEntry,
 } from '@luiza/shared'
 import { formatTaskCode, hasRichContent, scheduleEntryPayloadSchema, plainTextFromHtml, type ScheduleStatus } from '@luiza/shared'
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -23,7 +22,6 @@ import { PropertyRow, sheetFooterClass, sheetTitleClass } from '../components/pr
 import { RichTextEditor } from '../components/rich-text-editor'
 import {
   ScheduleTimeSection,
-  TaskTimeSection,
   TaskTopActionBar,
   clearAllLocalTimerStarts,
   clearLocalTimerStart,
@@ -420,106 +418,6 @@ export const SchedulePage = () => {
     )
   }
 
-  const startTimer = useMutation({
-    mutationFn: (taskId: string) => api.startTaskTimer(taskId),
-    onMutate: async (taskId) => {
-      const taskSnapshots = queryClient.getQueriesData<{ items: Task[] }>({ queryKey: ['tasks'] })
-      const scheduleSnapshots = queryClient.getQueriesData<{ items: ScheduleEntry[] }>({ queryKey: ['schedule'] })
-      const prevActiveTimer = queryClient.getQueryData<{ active: ActiveTimerInfo | null }>(['active-timer'])
-      const nowMs = Date.now()
-      const nowIso = new Date(nowMs).toISOString()
-      clearAllLocalTimerStarts()
-      registerLocalTimerStart(taskId, nowMs)
-      const targetTask = tasks.find((task) => task.id === taskId)
-      if (targetTask) {
-        queryClient.setQueryData<{ active: ActiveTimerInfo | null }>(['active-timer'], {
-          active: {
-            kind: 'task',
-            id: targetTask.id,
-            title: targetTask.title,
-            code: formatTaskCode(targetTask, projectMap.get(targetTask.projectId)),
-            timerStartedAt: nowIso,
-            trackedSeconds: targetTask.trackedSeconds,
-          },
-        })
-      }
-      patchTasks((items) =>
-        items.map((item) => {
-          if (item.id === taskId) return { ...item, timerStartedAt: nowIso }
-          if (item.timerStartedAt) {
-            const elapsed = Math.max(1, getElapsedSecondsSnapshot(item.id, item.timerStartedAt, nowMs))
-            return { ...item, timerStartedAt: null, trackedSeconds: item.trackedSeconds + elapsed }
-          }
-          return item
-        }),
-      )
-      patchSchedule((items) =>
-        items.map((item) => {
-          if (!item.timerStartedAt) return item
-          const elapsed = Math.max(1, getElapsedSecondsSnapshot(item.id, item.timerStartedAt, nowMs))
-          return { ...item, timerStartedAt: null, trackedSeconds: item.trackedSeconds + elapsed }
-        }),
-      )
-      void queryClient.cancelQueries({ queryKey: ['tasks'] })
-      void queryClient.cancelQueries({ queryKey: ['schedule'] })
-      return { taskSnapshots, scheduleSnapshots, prevActiveTimer }
-    },
-    onError: (_error, taskId, context) => {
-      clearLocalTimerStart(taskId)
-      context?.taskSnapshots.forEach(([key, data]) => queryClient.setQueryData(key, data))
-      context?.scheduleSnapshots.forEach(([key, data]) => queryClient.setQueryData(key, data))
-      if (context?.prevActiveTimer !== undefined) queryClient.setQueryData(['active-timer'], context.prevActiveTimer)
-    },
-    onSuccess: ({ item, stoppedEntries }) => {
-      queryClient.setQueryData<{ items: TaskTimeEntry[] }>(['task-time-entries', item.taskId], (old) =>
-        old ? { items: [item, ...old.items.filter((e) => e.id !== item.id)] } : old,
-      )
-      for (const stopped of stoppedEntries) {
-        queryClient.setQueryData<{ items: TaskTimeEntry[] }>(['task-time-entries', stopped.taskId], (old) =>
-          old ? { items: [stopped, ...old.items.filter((e) => e.id !== stopped.id && e.endedAt !== null)] } : old,
-        )
-      }
-    },
-  })
-
-  const stopTimer = useMutation({
-    mutationFn: (taskId: string) => api.stopTaskTimer(taskId),
-    onMutate: async (taskId) => {
-      const snapshots = queryClient.getQueriesData<{ items: Task[] }>({ queryKey: ['tasks'] })
-      const prevActiveTimer = queryClient.getQueryData<{ active: ActiveTimerInfo | null }>(['active-timer'])
-      const nowMs = Date.now()
-      const current = tasks.find((task) => task.id === taskId)
-      const optimisticElapsed = Math.max(1, getElapsedSecondsSnapshot(taskId, current?.timerStartedAt, nowMs))
-      const baseTracked = current?.trackedSeconds ?? 0
-      clearLocalTimerStart(taskId)
-      queryClient.setQueryData<{ active: ActiveTimerInfo | null }>(['active-timer'], { active: null })
-      patchTasks((items) =>
-        items.map((item) =>
-          item.id === taskId ? { ...item, timerStartedAt: null, trackedSeconds: baseTracked + optimisticElapsed } : item,
-        ),
-      )
-      void queryClient.cancelQueries({ queryKey: ['tasks'] })
-      return { snapshots, baseTracked, prevActiveTimer }
-    },
-    onError: (_error, _taskId, context) => {
-      context?.snapshots.forEach(([key, data]) => queryClient.setQueryData(key, data))
-      if (context?.prevActiveTimer !== undefined) queryClient.setQueryData(['active-timer'], context.prevActiveTimer)
-    },
-    onSuccess: ({ item }, taskId, context) => {
-      const baseTracked = context?.baseTracked ?? 0
-      patchTasks((items) =>
-        items.map((task) =>
-          task.id === taskId ? { ...task, timerStartedAt: null, trackedSeconds: baseTracked + item.durationSeconds } : task,
-        ),
-      )
-      queryClient.setQueryData<{ items: TaskTimeEntry[] }>(['task-time-entries', item.taskId], (old) => {
-        if (!old) return old
-        const filtered = old.items.filter((e) => e.id !== item.id && e.endedAt !== null)
-        return { items: [item, ...filtered] }
-      })
-    },
-  })
-
   const startScheduleTimer = useMutation({
     mutationFn: (entryId: string) => api.startScheduleTimer(entryId),
     onMutate: async (entryId) => {
@@ -814,7 +712,6 @@ export const SchedulePage = () => {
                 <div className={cn('min-w-[680px] divide-y divide-border', isCurrentDay && 'bg-card')}>
                   {day.items.map((entry) => {
                     const task = entry.taskId ? taskMap.get(entry.taskId) : null
-                    const timerSource = task ?? entry
                     return (
                       <div
                         key={entry.id}
@@ -908,11 +805,11 @@ export const SchedulePage = () => {
                           </div>
                           <div className="min-w-0">
                             <ScheduleRowTimerChip
-                              id={timerSource.id}
-                              timerStartedAt={timerSource.timerStartedAt}
-                              trackedSeconds={timerSource.trackedSeconds}
-                              onStart={() => (task ? startTimer.mutate(task.id) : startScheduleTimer.mutate(entry.id))}
-                              onStop={() => (task ? stopTimer.mutate(task.id) : stopScheduleTimer.mutate(entry.id))}
+                              id={entry.id}
+                              timerStartedAt={entry.timerStartedAt}
+                              trackedSeconds={entry.trackedSeconds}
+                              onStart={() => startScheduleTimer.mutate(entry.id)}
+                              onStop={() => stopScheduleTimer.mutate(entry.id)}
                             />
                           </div>
                         </div>
@@ -1009,10 +906,9 @@ export const SchedulePage = () => {
                 }
               : null
           }
+          isPendingCreate={Boolean(sheetEntry?.id && pendingDuplicateRef.current?.tempId === sheetEntry.id)}
           isDuplicating={false}
           onDelete={sheetEntry?.id ? async () => setDeleteEntryId(sheetEntry.id) : null}
-          onStartTaskTimer={(taskId) => startTimer.mutate(taskId)}
-          onStopTaskTimer={(taskId) => stopTimer.mutate(taskId)}
           onStartScheduleTimer={(entryId) => startScheduleTimer.mutate(entryId)}
           onStopScheduleTimer={(entryId) => stopScheduleTimer.mutate(entryId)}
         />
@@ -1041,9 +937,8 @@ const ScheduleEntryForm = ({
   onSubmit,
   onDuplicate,
   isDuplicating,
+  isPendingCreate,
   onDelete,
-  onStartTaskTimer,
-  onStopTaskTimer,
   onStartScheduleTimer,
   onStopScheduleTimer,
 }: {
@@ -1053,9 +948,8 @@ const ScheduleEntryForm = ({
   onSubmit: (values: ScheduleEntryPayload) => Promise<void>
   onDuplicate: (() => void) | null
   isDuplicating?: boolean
+  isPendingCreate?: boolean
   onDelete: (() => Promise<void>) | null
-  onStartTaskTimer: (taskId: string) => void
-  onStopTaskTimer: (taskId: string) => void
   onStartScheduleTimer: (entryId: string) => void
   onStopScheduleTimer: (entryId: string) => void
 }) => {
@@ -1095,35 +989,16 @@ const ScheduleEntryForm = ({
         },
   })
 
-  const selectedTaskId = useWatch({ control, name: 'taskId' })
   const selectedStatus = useWatch({ control, name: 'status' })
   const watchedEntryDate = useWatch({ control, name: 'entryDate' })
   const watchedStartTime = useWatch({ control, name: 'startTime' })
   const watchedEndTime = useWatch({ control, name: 'endTime' })
-  const linkedTask = tasks.find((task) => task.id === selectedTaskId) ?? null
-
-  const patchTasks = (updater: (items: Task[]) => Task[]) => {
-    queryClient.setQueriesData<{ items: Task[] }>({ queryKey: ['tasks'] }, (old) => (old ? { items: updater(old.items) } : old))
-  }
 
   const patchSchedule = (updater: (items: ScheduleEntry[]) => ScheduleEntry[]) => {
     queryClient.setQueriesData<{ items: ScheduleEntry[] }>({ queryKey: ['schedule'] }, (old) =>
       old ? { items: updater(old.items) } : old,
     )
   }
-
-  const toggleTaskDone = useMutation({
-    mutationFn: ({ taskId, status }: { taskId: string; status: Task['status'] }) => api.updateTask(taskId, { status }),
-    onMutate: async ({ taskId, status }) => {
-      await queryClient.cancelQueries({ queryKey: ['tasks'] })
-      const snapshots = queryClient.getQueriesData<{ items: Task[] }>({ queryKey: ['tasks'] })
-      patchTasks((items) => items.map((item) => (item.id === taskId ? { ...item, status } : item)))
-      return { snapshots }
-    },
-    onError: (_error, _variables, context) => {
-      context?.snapshots.forEach(([key, data]) => queryClient.setQueryData(key, data))
-    },
-  })
 
   const toggleScheduleDone = useMutation({
     mutationFn: ({ entryId, status }: { entryId: string; status: ScheduleStatus }) =>
@@ -1154,27 +1029,14 @@ const ScheduleEntryForm = ({
             content: values.content.trim(),
             notes: values.notes && hasRichContent(values.notes) ? values.notes : null,
             status: values.status,
-            sortOrder: entry?.id ? values.sortOrder : undefined,
+            sortOrder: entry?.id && values.entryDate === entry.entryDate ? values.sortOrder : undefined,
             taskId: !values.taskId || values.taskId === 'none' ? null : values.taskId,
             plannedMinutes: values.plannedHours * 60 + values.plannedMinutePart || null,
           }),
         ),
       )}
     >
-      {linkedTask ? (
-        <TaskTopActionBar
-          task={linkedTask}
-          isDone={linkedTask.status === 'done'}
-          onToggleDone={() =>
-            toggleTaskDone.mutate({
-              taskId: linkedTask.id,
-              status: linkedTask.status === 'done' ? 'todo' : 'done',
-            })
-          }
-          onStartTimer={() => onStartTaskTimer(linkedTask.id)}
-          onStopTimer={() => onStopTaskTimer(linkedTask.id)}
-        />
-      ) : entry?.id ? (
+      {entry?.id && !isPendingCreate ? (
         <TaskTopActionBar
           task={entry}
           isDone={selectedStatus === 'done'}
@@ -1289,16 +1151,7 @@ const ScheduleEntryForm = ({
           </div>
         )}
       />
-      {linkedTask ? (
-        <TaskTimeSection
-          task={linkedTask}
-          onSyncTrackedSeconds={(exactTrackedSeconds) => {
-            patchTasks((items) =>
-              items.map((item) => (item.id === linkedTask.id ? { ...item, trackedSeconds: exactTrackedSeconds } : item)),
-            )
-          }}
-        />
-      ) : entry?.id ? (
+      {entry?.id && !isPendingCreate ? (
         <ScheduleTimeSection
           entry={entry}
           onSyncTrackedSeconds={(exactTrackedSeconds) => {

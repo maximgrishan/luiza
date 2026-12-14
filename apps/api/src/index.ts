@@ -1661,7 +1661,14 @@ app.patch(
     if (payload.taskId !== undefined) update.task_id = payload.taskId
     if (payload.status !== undefined) update.status = payload.status
     if (payload.plannedMinutes !== undefined) update.planned_minutes = payload.plannedMinutes
-    if (payload.sortOrder !== undefined) update.sort_order = payload.sortOrder
+    if (payload.sortOrder !== undefined) {
+      update.sort_order = payload.sortOrder
+    } else if (payload.entryDate !== undefined) {
+      const existing = await requireScheduleEntry(userId, entryId)
+      if (existing.entry_date !== payload.entryDate) {
+        update.sort_order = await getNextScheduleSortOrder(userId, payload.entryDate)
+      }
+    }
 
     const { data, error } = await supabase
       .from('schedule_entries')

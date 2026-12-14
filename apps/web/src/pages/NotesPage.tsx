@@ -1,7 +1,7 @@
 import { plainTextFromHtml, type Note, type NoteItem, type NoteTag } from '@luiza/shared'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { CheckCircle2, ChevronDown, Circle, Pencil, Pin, Plus, PlusCircle, Tag, X } from 'lucide-react'
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { PropertyRow, sheetFooterClass, sheetTitleClass } from '../components/property-row'
 import { RichTextEditor } from '../components/rich-text-editor'
 import {
@@ -227,7 +227,9 @@ export const NotesPage = () => {
   const [pendingDelete, setPendingDelete] = useState<{ kind: 'note' | 'tag'; id: string } | null>(null)
   const [titleDraft, setTitleDraft] = useState('')
   const [bodyDraft, setBodyDraft] = useState('')
-  const [itemDrafts, setItemDrafts] = useState<Record<string, string>>({})
+  const [pinnedDraft, setPinnedDraft] = useState(false)
+  const [itemsDraft, setItemsDraft] = useState<{ id: string; title: string; done: boolean; isNew?: boolean }[]>([])
+  const [tagIdsDraft, setTagIdsDraft] = useState<string[]>([])
   const [isSavingSheet, setIsSavingSheet] = useState(false)
   const [newItemTitle, setNewItemTitle] = useState('')
   const [newTagName, setNewTagName] = useState('')
@@ -331,68 +333,6 @@ export const NotesPage = () => {
     },
   })
 
-  const createItem = useMutation({
-    mutationFn: ({ noteId, title }: { noteId: string; title: string }) => api.createNoteItem(noteId, { title }),
-    onMutate: async ({ noteId, title }) => {
-      await queryClient.cancelQueries({ queryKey: ['notes', false] })
-      const snapshot = queryClient.getQueryData<NotesCache>(['notes', false])
-      const tempId = crypto.randomUUID()
-      const now = new Date().toISOString()
-      const tempItem: NoteItem = {
-        id: tempId,
-        noteId,
-        title,
-        done: false,
-        sortOrder: 9999,
-        createdAt: now,
-        updatedAt: now,
-      }
-      patchNoteById(noteId, (note) => ({ ...note, items: [...note.items, tempItem] }))
-      setNewItemTitle('')
-      return { snapshot, tempId, noteId }
-    },
-    onError: (_error, _variables, context) => {
-      if (context?.snapshot) queryClient.setQueryData(['notes', false], context.snapshot)
-    },
-    onSuccess: (data, _variables, context) => {
-      if (!context) return
-      patchNoteById(context.noteId, (note) => ({
-        ...note,
-        items: note.items.map((item) => (item.id === context.tempId ? data.item : item)),
-      }))
-    },
-  })
-
-  const updateItem = useMutation({
-    mutationFn: ({ noteId, id, title }: { noteId: string; id: string; title: string }) =>
-      api.updateNoteItem(noteId, id, { title }),
-    onMutate: async ({ noteId, id, title }) => {
-      await queryClient.cancelQueries({ queryKey: ['notes', false] })
-      const snapshot = queryClient.getQueryData<NotesCache>(['notes', false])
-      patchNoteById(noteId, (note) => ({
-        ...note,
-        items: note.items.map((item) => (item.id === id ? { ...item, title } : item)),
-      }))
-      return { snapshot }
-    },
-    onError: (_error, _variables, context) => {
-      if (context?.snapshot) queryClient.setQueryData(['notes', false], context.snapshot)
-    },
-  })
-
-  const deleteItem = useMutation({
-    mutationFn: ({ noteId, id }: { noteId: string; id: string }) => api.deleteNoteItem(noteId, id),
-    onMutate: async ({ noteId, id }) => {
-      await queryClient.cancelQueries({ queryKey: ['notes', false] })
-      const snapshot = queryClient.getQueryData<NotesCache>(['notes', false])
-      patchNoteById(noteId, (note) => ({ ...note, items: note.items.filter((item) => item.id !== id) }))
-      return { snapshot }
-    },
-    onError: (_error, _variables, context) => {
-      if (context?.snapshot) queryClient.setQueryData(['notes', false], context.snapshot)
-    },
-  })
-
   const createTag = useMutation({
     mutationFn: ({ name }: { name: string; tempId: string }) =>
       api.createNoteTag({ name, color: tagPalette[tags.length % tagPalette.length] }),
@@ -465,50 +405,15 @@ export const NotesPage = () => {
     },
   })
 
-  const toggleTag = useMutation({
-    mutationFn: ({ noteId, tagIds }: { noteId: string; tagIds: string[] }) => api.setNoteTags(noteId, tagIds),
-    onMutate: async ({ noteId, tagIds }) => {
-      await queryClient.cancelQueries({ queryKey: ['notes', false] })
-      const snapshot = queryClient.getQueryData<NotesCache>(['notes', false])
-      const nextTags = tags.filter((tag) => tagIds.includes(tag.id))
-      patchNoteById(noteId, (note) => ({ ...note, tags: nextTags }))
-      return { snapshot }
-    },
-    onError: (_error, _variables, context) => {
-      if (context?.snapshot) queryClient.setQueryData(['notes', false], context.snapshot)
-    },
-  })
-
   const openSheet = (note: Note) => {
     setSheetNote(note)
     setTitleDraft(note.title === defaultNoteTitle ? '' : note.title)
     setBodyDraft(note.body ?? '')
-    setItemDrafts({})
+    setPinnedDraft(note.pinned)
+    setItemsDraft(note.items.map((item) => ({ id: item.id, title: item.title, done: item.done })))
+    setTagIdsDraft(note.tags.map((tag) => tag.id))
     setNewItemTitle('')
     setIsSheetOpen(true)
-  }
-
-  useEffect(() => {
-    if (!sheetNote) return
-    const latest = notes.find((note) => note.id === sheetNote.id)
-    if (latest && latest !== sheetNote) {
-      setSheetNote(latest)
-    }
-  }, [notes, sheetNote])
-
-  const commitItemDraft = (item: NoteItem) => {
-    if (!sheetNote) return
-    const draft = itemDrafts[item.id]
-    if (draft === undefined) return
-    const next = draft.trim()
-    setItemDrafts((current) => {
-      const copy = { ...current }
-      delete copy[item.id]
-      return copy
-    })
-    if (next && next !== item.title) {
-      updateItem.mutate({ noteId: sheetNote.id, id: item.id, title: next })
-    }
   }
 
   const saveSheetAndClose = async () => {
@@ -518,6 +423,7 @@ export const NotesPage = () => {
     }
     setIsSavingSheet(true)
     try {
+      const noteId = sheetNote.id
       const tasksToRun: Promise<unknown>[] = []
 
       const nextTitle = titleDraft.trim() || defaultNoteTitle
@@ -525,30 +431,89 @@ export const NotesPage = () => {
       const notePatch: Parameters<typeof api.updateNote>[1] = {}
       if (nextTitle !== sheetNote.title) notePatch.title = nextTitle
       if ((sheetNote.body ?? null) !== nextBody) notePatch.body = nextBody
+      if (pinnedDraft !== sheetNote.pinned) notePatch.pinned = pinnedDraft
       if (Object.keys(notePatch).length > 0) {
-        tasksToRun.push(updateNote.mutateAsync({ id: sheetNote.id, body: notePatch }))
+        tasksToRun.push(api.updateNote(noteId, notePatch))
       }
 
-      for (const item of sheetNote.items) {
-        const draft = itemDrafts[item.id]
-        if (draft !== undefined) {
-          const next = draft.trim()
-          if (next && next !== item.title) {
-            tasksToRun.push(updateItem.mutateAsync({ noteId: sheetNote.id, id: item.id, title: next }))
+      const prevTagIds = sheetNote.tags.map((tag) => tag.id).sort()
+      const nextTagIdsSorted = [...tagIdsDraft].sort()
+      const tagsChanged =
+        prevTagIds.length !== nextTagIdsSorted.length ||
+        prevTagIds.some((id, index) => id !== nextTagIdsSorted[index])
+      if (tagsChanged) {
+        tasksToRun.push(api.setNoteTags(noteId, tagIdsDraft))
+      }
+
+      const finalItems = [...itemsDraft]
+      const trimmedNew = newItemTitle.trim()
+      if (trimmedNew) {
+        finalItems.push({ id: crypto.randomUUID(), title: trimmedNew, done: false, isNew: true })
+      }
+
+      const originalMap = new Map(sheetNote.items.map((item) => [item.id, item]))
+      const keptExistingIds = new Set(finalItems.filter((item) => !item.isNew).map((item) => item.id))
+
+      for (const orig of sheetNote.items) {
+        if (!keptExistingIds.has(orig.id)) {
+          tasksToRun.push(api.deleteNoteItem(noteId, orig.id))
+        }
+      }
+
+      for (const draft of finalItems) {
+        const cleanTitle = draft.title.trim()
+        if (draft.isNew) {
+          if (cleanTitle) {
+            tasksToRun.push(api.createNoteItem(noteId, { title: cleanTitle, done: draft.done }))
+          }
+        } else {
+          const orig = originalMap.get(draft.id)
+          if (!orig) continue
+          if (!cleanTitle) {
+            tasksToRun.push(api.deleteNoteItem(noteId, orig.id))
+          } else if (cleanTitle !== orig.title || draft.done !== orig.done) {
+            tasksToRun.push(api.updateNoteItem(noteId, orig.id, { title: cleanTitle, done: draft.done }))
           }
         }
       }
 
-      const trimmedNew = newItemTitle.trim()
-      if (trimmedNew) {
-        tasksToRun.push(createItem.mutateAsync({ noteId: sheetNote.id, title: trimmedNew }))
-      }
+      const nowIso = new Date().toISOString()
+      const optimisticItems: NoteItem[] = finalItems
+        .filter((item) => item.title.trim().length > 0)
+        .map((item, index) => {
+          const orig = originalMap.get(item.id)
+          return {
+            id: item.id,
+            noteId,
+            title: item.title.trim(),
+            done: item.done,
+            sortOrder: orig?.sortOrder ?? index,
+            createdAt: orig?.createdAt ?? nowIso,
+            updatedAt: nowIso,
+          }
+        })
+      const optimisticTags = tags.filter((tag) => tagIdsDraft.includes(tag.id))
+
+      patchActiveNotes((items) =>
+        items.map((note) =>
+          note.id === noteId
+            ? {
+                ...note,
+                title: nextTitle,
+                body: nextBody,
+                pinned: pinnedDraft,
+                items: optimisticItems,
+                tags: optimisticTags,
+              }
+            : note,
+        ),
+      )
 
       if (tasksToRun.length > 0) {
         await Promise.all(tasksToRun)
+        void queryClient.invalidateQueries({ queryKey: ['notes', false] })
       }
 
-      setItemDrafts({})
       setIsSheetOpen(false)
       setSheetNote(null)
     } finally {
@@ -647,8 +612,8 @@ export const NotesPage = () => {
     </div>
   )
 
-  const doneCount = sheetNote?.items.filter((item) => item.done).length ?? 0
-  const totalCount = sheetNote?.items.length ?? 0
+  const doneCount = itemsDraft.filter((item) => item.done).length
+  const totalCount = itemsDraft.length
 
   return (
     <div className="min-h-full bg-background">
@@ -781,7 +746,8 @@ export const NotesPage = () => {
         open={isSheetOpen}
         onOpenChange={(open) => {
           if (!open) {
-            void saveSheetAndClose()
+            setIsSheetOpen(false)
+            setSheetNote(null)
           }
         }}
       >
@@ -793,16 +759,16 @@ export const NotesPage = () => {
             <div className="space-y-4 px-4 pb-6">
               <button
                 type="button"
-                onClick={() => updateNote.mutate({ id: sheetNote.id, body: { pinned: !sheetNote.pinned } })}
+                onClick={() => setPinnedDraft((value) => !value)}
                 className={cn(
                   'inline-flex h-8 items-center gap-1.5 rounded-md px-3 text-xs font-medium transition-colors',
-                  sheetNote.pinned
+                  pinnedDraft
                     ? 'bg-chart-2/15 text-[color-mix(in_oklch,var(--chart-2)_70%,black)] hover:bg-chart-2/25 dark:text-chart-2'
                     : 'bg-secondary text-secondary-foreground hover:bg-secondary/80',
                 )}
               >
-                <Pin className={cn('size-3.5', sheetNote.pinned && 'fill-current')} />
-                <span>{sheetNote.pinned ? 'Закреплено' : 'Закрепить'}</span>
+                <Pin className={cn('size-3.5', pinnedDraft && 'fill-current')} />
+                <span>{pinnedDraft ? 'Закреплено' : 'Закрепить'}</span>
               </button>
               <input
                 className={sheetTitleClass}
@@ -818,18 +784,27 @@ export const NotesPage = () => {
                   </span>
                 </div>
                 <div className="mt-1 space-y-0.5">
-                  {sheetNote.items.map((item) => (
+                  {itemsDraft.map((item) => (
                     <div key={item.id} className="group flex items-start gap-2.5 rounded-md py-1 pr-1.5 text-sm hover:bg-muted/40">
-                      <ItemToggle done={item.done} onToggle={() => toggleItem.mutate({ noteId: sheetNote.id, item })} className="mt-0.5" />
+                      <ItemToggle
+                        done={item.done}
+                        onToggle={() =>
+                          setItemsDraft((current) =>
+                            current.map((row) => (row.id === item.id ? { ...row, done: !row.done } : row)),
+                          )
+                        }
+                        className="mt-0.5"
+                      />
                       <AutoResizeTextarea
-                        value={itemDrafts[item.id] ?? item.title}
+                        value={item.title}
                         className={cn(
                           'min-w-0 flex-1 text-sm',
                           item.done && 'text-muted-foreground line-through',
                         )}
-                        onBlur={() => commitItemDraft(item)}
                         onChange={(nextValue) =>
-                          setItemDrafts((current) => ({ ...current, [item.id]: nextValue }))
+                          setItemsDraft((current) =>
+                            current.map((row) => (row.id === item.id ? { ...row, title: nextValue } : row)),
+                          )
                         }
                         onKeyDown={(event) => {
                           if (event.key === 'Enter' && !event.shiftKey) {
@@ -841,7 +816,7 @@ export const NotesPage = () => {
                       <button
                         type="button"
                         className="mt-0.5 rounded p-1 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100 hover:text-foreground"
-                        onClick={() => deleteItem.mutate({ noteId: sheetNote.id, id: item.id })}
+                        onClick={() => setItemsDraft((current) => current.filter((row) => row.id !== item.id))}
                       >
                         <X className="size-3.5" />
                       </button>
@@ -859,7 +834,11 @@ export const NotesPage = () => {
                       onKeyDown={(event) => {
                         if (event.key === 'Enter' && !event.shiftKey && newItemTitle.trim()) {
                           event.preventDefault()
-                          createItem.mutate({ noteId: sheetNote.id, title: newItemTitle.trim() })
+                          setItemsDraft((current) => [
+                            ...current,
+                            { id: crypto.randomUUID(), title: newItemTitle.trim(), done: false, isNew: true },
+                          ])
+                          setNewItemTitle('')
                         }
                       }}
                     />
@@ -876,17 +855,15 @@ export const NotesPage = () => {
                 ) : (
                   <div className="flex flex-wrap gap-1.5">
                     {tags.map((tag) => {
-                      const active = sheetNote.tags.some((item) => item.id === tag.id)
+                      const active = tagIdsDraft.includes(tag.id)
                       return (
                         <button
                           key={tag.id}
                           type="button"
                           onClick={() => {
-                            const has = sheetNote.tags.some((item) => item.id === tag.id)
-                            const tagIds = has
-                              ? sheetNote.tags.filter((item) => item.id !== tag.id).map((item) => item.id)
-                              : [...sheetNote.tags.map((item) => item.id), tag.id]
-                            toggleTag.mutate({ noteId: sheetNote.id, tagIds })
+                            setTagIdsDraft((current) =>
+                              current.includes(tag.id) ? current.filter((id) => id !== tag.id) : [...current, tag.id],
+                            )
                           }}
                           className={cn(
                             tagChipClass,
