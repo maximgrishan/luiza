@@ -1,4 +1,5 @@
 import type {
+  ActiveTimerInfo,
   AuthCredentials,
   Goal,
   GoalPayload,
@@ -70,7 +71,7 @@ const request = async <T>(path: string, options: RequestOptions = {}, allowRefre
   const payload = (await response.json()) as T & { error?: string }
 
   if (!response.ok) {
-    const error = new Error(payload.error ?? 'Request failed') as Error & { status?: number }
+    const error = new Error(payload.error ?? 'Ошибка запроса') as Error & { status?: number }
     error.status = response.status
     throw error
   }
@@ -153,7 +154,7 @@ export const api = {
     })
     const payload = (await response.json()) as { session?: AuthSession; error?: string }
     if (!response.ok || !payload.session) {
-      throw new Error(payload.error ?? 'Unable to sign in')
+      throw new Error(payload.error ?? 'Не удалось войти')
     }
     writeSession(payload.session)
     return payload.session
@@ -162,6 +163,7 @@ export const api = {
     writeSession(null)
   },
   getMe: () => request<{ user: { id: string; email: string | null } }>('/api/me'),
+  getActiveTimer: () => request<{ active: ActiveTimerInfo | null }>('/api/timer/active'),
   uploadImage: async (file: Blob, allowRefresh = true): Promise<{ url: string }> => {
     const accessToken = await getAccessToken()
     const response = await fetch('/api/uploads/image', {
@@ -220,6 +222,8 @@ export const api = {
   updateScheduleEntry: (id: string, body: ScheduleEntryUpdate) =>
     request<{ item: ScheduleEntry }>(`/api/schedule/${id}`, { method: 'PATCH', body }),
   deleteScheduleEntry: (id: string) => request<void>(`/api/schedule/${id}`, { method: 'DELETE' }),
+  cleanupScheduleBefore: (before: string) =>
+    request<{ deletedCount: number }>(`/api/schedule/cleanup?before=${before}`, { method: 'DELETE' }),
   listScheduleTimeEntries: (entryId: string) =>
     request<{ items: ScheduleTimeEntry[] }>(`/api/schedule/${entryId}/time-entries`),
   startScheduleTimer: (entryId: string) =>

@@ -596,7 +596,7 @@ const TimeEntriesSection = ({
                 >
                   <div className="flex min-w-0 items-center gap-3">
                     <span className="shrink-0 text-muted-foreground">
-                      {format(parseISO(entry.startedAt), 'd MMM yyyy', { locale: ru })}
+                      {format(parseISO(entry.startedAt), 'd MMM yyyy', { locale: ru }).replace(/\./g, '')}
                     </span>
                     {entry.note ? <span className="truncate text-foreground/80">{entry.note}</span> : null}
                   </div>

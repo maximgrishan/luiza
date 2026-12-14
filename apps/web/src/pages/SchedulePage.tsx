@@ -1,5 +1,6 @@
 import { zodResolver } from '@hookform/resolvers/zod'
 import type {
+  ActiveTimerInfo,
   Project,
   ScheduleEntry,
   ScheduleEntryPayload,
@@ -8,17 +9,17 @@ import type {
   Task,
   TaskTimeEntry,
 } from '@luiza/shared'
-import { formatTaskCode, scheduleEntryPayloadSchema, plainTextFromHtml, type ScheduleStatus } from '@luiza/shared'
+import { formatTaskCode, hasRichContent, scheduleEntryPayloadSchema, plainTextFromHtml, type ScheduleStatus } from '@luiza/shared'
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { addMonths, addWeeks, eachDayOfInterval, format, subMonths, subWeeks } from 'date-fns'
-import { ru } from 'date-fns/locale'
-import { Calendar, CircleDot, Clock3, GripVertical, ListTodo, Pause, Pencil, Play, Plus, Trash2 } from 'lucide-react'
-import { useMemo, useRef, useState } from 'react'
+import { addDays, addMonths, addWeeks, eachDayOfInterval, format, parseISO, subDays, subMonths, subWeeks } from 'date-fns'
+import { Calendar, CircleDot, Clock3, Copy, GripVertical, ListTodo, Pause, Pencil, Play, Plus, Trash2 } from 'lucide-react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useForm, Controller, useWatch } from 'react-hook-form'
+import { useSearchParams } from 'react-router-dom'
 import { z } from 'zod'
-import { DatePicker, SearchableSelect, Select } from '../components/form-controls'
+import { ScheduleDateTimePicker, SearchableSelect, Select } from '../components/form-controls'
 import { InlineEstimatePopover, InlineStatusSelect, type StatusOption } from '../components/inline-controls'
-import { PropertyRow, sheetFooterClass } from '../components/property-row'
+import { PropertyRow, sheetFooterClass, sheetTitleClass } from '../components/property-row'
 import { RichTextEditor } from '../components/rich-text-editor'
 import {
   ScheduleTimeSection,
@@ -52,9 +53,9 @@ import {
 } from '../components/ui'
 import { api } from '../lib/api'
 import { scheduleStatusLabel } from '../lib/labels'
-import { cn, buildMonthRange, buildWeekRange, formatDateLabel, formatRangeDate } from '../lib/utils'
+import { cn, buildMonthRange, buildWeekRange, formatDateLabel, formatRangeDate, formatRuDate } from '../lib/utils'
 
-type ViewMode = 'week' | 'month'
+type ViewMode = 'day' | 'week' | 'month'
 
 const ScheduleRowTimerChip = ({
   id,
@@ -117,7 +118,10 @@ const scheduleStatusOptions: StatusOption<ScheduleStatus>[] = [
 
 const scheduleEntryFormSchema = z.object({
   entryDate: z.string().min(1, 'Выберите дату'),
-  content: z.string().max(32000).refine((value) => plainTextFromHtml(value).length > 0, 'Введите текст'),
+  startTime: z.string().nullable().optional(),
+  endTime: z.string().nullable().optional(),
+  content: z.string().trim().min(1, 'Введите заголовок').max(240, 'Заголовок слишком длинный'),
+  notes: z.string().max(32000, 'Текст слишком длинный').optional(),
   taskId: z.string().optional(),
   status: z.enum(['not_started', 'in_progress', 'done']),
   plannedHours: z.number().int().min(0),
@@ -129,17 +133,25 @@ type ScheduleEntryFormValues = z.infer<typeof scheduleEntryFormSchema>
 
 export const SchedulePage = () => {
   const queryClient = useQueryClient()
+  const [searchParams, setSearchParams] = useSearchParams()
   const [mode, setMode] = useState<ViewMode>('week')
   const [anchorDate, setAnchorDate] = useState(new Date())
   const [sheetEntry, setSheetEntry] = useState<ScheduleEntry | null>(null)
+  const [sheetFormKey, setSheetFormKey] = useState<string | null>(null)
   const [isSheetOpen, setIsSheetOpen] = useState(false)
+  const pendingDuplicateRef = useRef<{ tempId: string; promise: Promise<ScheduleEntry> } | null>(null)
   const [dragOverId, setDragOverId] = useState<string | null>(null)
   const [dragOverDayKey, setDragOverDayKey] = useState<string | null>(null)
   const [deleteEntryId, setDeleteEntryId] = useState<string | null>(null)
   const dragId = useRef<string | null>(null)
   const dragPreview = useRef<HTMLElement | null>(null)
 
-  const range = mode === 'week' ? buildWeekRange(anchorDate) : buildMonthRange(anchorDate)
+  const range =
+    mode === 'day'
+      ? { from: anchorDate, to: anchorDate }
+      : mode === 'week'
+        ? buildWeekRange(anchorDate)
+        : buildMonthRange(anchorDate)
   const from = formatRangeDate(range.from)
   const to = formatRangeDate(range.to)
 
@@ -221,6 +233,79 @@ export const SchedulePage = () => {
       )
     },
   })
+
+  const duplicateEntry = useMutation({
+    mutationFn: async ({ source }: { source: ScheduleEntry; tempId: string }) => {
+      const baseTitle = plainTextFromHtml(source.content) || source.content
+      const res = await api.createScheduleEntry({
+        entryDate: source.entryDate,
+        endDate: null,
+        startTime: source.startTime,
+        endTime: source.endTime,
+        content: `${baseTitle} - Копия`,
+        notes: source.notes,
+        taskId: source.taskId,
+        status: 'not_started',
+        plannedMinutes: source.plannedMinutes,
+      })
+      return res.item
+    },
+    onMutate: async ({ source, tempId }) => {
+      const snapshots = queryClient.getQueriesData<{ items: ScheduleEntry[] }>({ queryKey: ['schedule'] })
+      const baseTitle = plainTextFromHtml(source.content) || source.content
+      const dayEntries = (scheduleQuery.data?.items ?? []).filter((item) => item.entryDate === source.entryDate)
+      const maxSort = dayEntries.reduce((acc, item) => Math.max(acc, item.sortOrder), -1)
+      const nowIso = new Date().toISOString()
+      const tempEntry: ScheduleEntry = {
+        ...source,
+        id: tempId,
+        endDate: null,
+        content: `${baseTitle} - Копия`,
+        status: 'not_started',
+        trackedSeconds: 0,
+        timerStartedAt: null,
+        sortOrder: maxSort + 1,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      }
+      queryClient.setQueriesData<{ items: ScheduleEntry[] }>({ queryKey: ['schedule'] }, (old) =>
+        old ? { items: [...old.items, tempEntry] } : old,
+      )
+      setSheetFormKey(tempId)
+      setSheetEntry(tempEntry)
+      setIsSheetOpen(true)
+      void queryClient.cancelQueries({ queryKey: ['schedule'] })
+      return { snapshots, tempId }
+    },
+    onError: (_error, _variables, context) => {
+      context?.snapshots.forEach(([key, data]) => queryClient.setQueryData(key, data))
+      if (context && pendingDuplicateRef.current?.tempId === context.tempId) {
+        pendingDuplicateRef.current = null
+      }
+      setSheetEntry((current) => {
+        if (current?.id === context?.tempId) {
+          setIsSheetOpen(false)
+          return null
+        }
+        return current
+      })
+    },
+    onSuccess: (item, { tempId }) => {
+      queryClient.setQueriesData<{ items: ScheduleEntry[] }>({ queryKey: ['schedule'] }, (old) =>
+        old ? { items: old.items.map((entry) => (entry.id === tempId ? item : entry)) } : old,
+      )
+      setSheetEntry((current) => (current?.id === tempId ? item : current))
+      if (pendingDuplicateRef.current?.tempId === tempId) {
+        pendingDuplicateRef.current = null
+      }
+    },
+  })
+
+  const handleDuplicate = (source: ScheduleEntry) => {
+    const tempId = crypto.randomUUID()
+    const promise = duplicateEntry.mutateAsync({ source, tempId })
+    pendingDuplicateRef.current = { tempId, promise }
+  }
 
   const deleteEntry = useMutation({
     mutationFn: async (id: string) => {
@@ -340,10 +425,24 @@ export const SchedulePage = () => {
     onMutate: async (taskId) => {
       const taskSnapshots = queryClient.getQueriesData<{ items: Task[] }>({ queryKey: ['tasks'] })
       const scheduleSnapshots = queryClient.getQueriesData<{ items: ScheduleEntry[] }>({ queryKey: ['schedule'] })
+      const prevActiveTimer = queryClient.getQueryData<{ active: ActiveTimerInfo | null }>(['active-timer'])
       const nowMs = Date.now()
       const nowIso = new Date(nowMs).toISOString()
       clearAllLocalTimerStarts()
       registerLocalTimerStart(taskId, nowMs)
+      const targetTask = tasks.find((task) => task.id === taskId)
+      if (targetTask) {
+        queryClient.setQueryData<{ active: ActiveTimerInfo | null }>(['active-timer'], {
+          active: {
+            kind: 'task',
+            id: targetTask.id,
+            title: targetTask.title,
+            code: formatTaskCode(targetTask, projectMap.get(targetTask.projectId)),
+            timerStartedAt: nowIso,
+            trackedSeconds: targetTask.trackedSeconds,
+          },
+        })
+      }
       patchTasks((items) =>
         items.map((item) => {
           if (item.id === taskId) return { ...item, timerStartedAt: nowIso }
@@ -363,12 +462,13 @@ export const SchedulePage = () => {
       )
       void queryClient.cancelQueries({ queryKey: ['tasks'] })
       void queryClient.cancelQueries({ queryKey: ['schedule'] })
-      return { taskSnapshots, scheduleSnapshots }
+      return { taskSnapshots, scheduleSnapshots, prevActiveTimer }
     },
     onError: (_error, taskId, context) => {
       clearLocalTimerStart(taskId)
       context?.taskSnapshots.forEach(([key, data]) => queryClient.setQueryData(key, data))
       context?.scheduleSnapshots.forEach(([key, data]) => queryClient.setQueryData(key, data))
+      if (context?.prevActiveTimer !== undefined) queryClient.setQueryData(['active-timer'], context.prevActiveTimer)
     },
     onSuccess: ({ item, stoppedEntries }) => {
       queryClient.setQueryData<{ items: TaskTimeEntry[] }>(['task-time-entries', item.taskId], (old) =>
@@ -385,22 +485,25 @@ export const SchedulePage = () => {
   const stopTimer = useMutation({
     mutationFn: (taskId: string) => api.stopTaskTimer(taskId),
     onMutate: async (taskId) => {
-      await queryClient.cancelQueries({ queryKey: ['tasks'] })
       const snapshots = queryClient.getQueriesData<{ items: Task[] }>({ queryKey: ['tasks'] })
+      const prevActiveTimer = queryClient.getQueryData<{ active: ActiveTimerInfo | null }>(['active-timer'])
       const nowMs = Date.now()
       const current = tasks.find((task) => task.id === taskId)
       const optimisticElapsed = Math.max(1, getElapsedSecondsSnapshot(taskId, current?.timerStartedAt, nowMs))
       const baseTracked = current?.trackedSeconds ?? 0
       clearLocalTimerStart(taskId)
+      queryClient.setQueryData<{ active: ActiveTimerInfo | null }>(['active-timer'], { active: null })
       patchTasks((items) =>
         items.map((item) =>
           item.id === taskId ? { ...item, timerStartedAt: null, trackedSeconds: baseTracked + optimisticElapsed } : item,
         ),
       )
-      return { snapshots, baseTracked }
+      void queryClient.cancelQueries({ queryKey: ['tasks'] })
+      return { snapshots, baseTracked, prevActiveTimer }
     },
     onError: (_error, _taskId, context) => {
       context?.snapshots.forEach(([key, data]) => queryClient.setQueryData(key, data))
+      if (context?.prevActiveTimer !== undefined) queryClient.setQueryData(['active-timer'], context.prevActiveTimer)
     },
     onSuccess: ({ item }, taskId, context) => {
       const baseTracked = context?.baseTracked ?? 0
@@ -422,10 +525,24 @@ export const SchedulePage = () => {
     onMutate: async (entryId) => {
       const scheduleSnapshots = queryClient.getQueriesData<{ items: ScheduleEntry[] }>({ queryKey: ['schedule'] })
       const taskSnapshots = queryClient.getQueriesData<{ items: Task[] }>({ queryKey: ['tasks'] })
+      const prevActiveTimer = queryClient.getQueryData<{ active: ActiveTimerInfo | null }>(['active-timer'])
       const nowMs = Date.now()
       const nowIso = new Date(nowMs).toISOString()
       clearAllLocalTimerStarts()
       registerLocalTimerStart(entryId, nowMs)
+      const targetEntry = scheduleEntries.find((item) => item.id === entryId)
+      if (targetEntry) {
+        queryClient.setQueryData<{ active: ActiveTimerInfo | null }>(['active-timer'], {
+          active: {
+            kind: 'schedule',
+            id: targetEntry.id,
+            title: plainTextFromHtml(targetEntry.content) || 'Запись расписания',
+            entryDate: targetEntry.entryDate,
+            timerStartedAt: nowIso,
+            trackedSeconds: targetEntry.trackedSeconds,
+          },
+        })
+      }
       patchSchedule((items) =>
         items.map((item) => {
           if (item.id === entryId) return { ...item, timerStartedAt: nowIso }
@@ -445,12 +562,13 @@ export const SchedulePage = () => {
       )
       void queryClient.cancelQueries({ queryKey: ['schedule'] })
       void queryClient.cancelQueries({ queryKey: ['tasks'] })
-      return { scheduleSnapshots, taskSnapshots }
+      return { scheduleSnapshots, taskSnapshots, prevActiveTimer }
     },
     onError: (_error, entryId, context) => {
       clearLocalTimerStart(entryId)
       context?.scheduleSnapshots.forEach(([key, data]) => queryClient.setQueryData(key, data))
       context?.taskSnapshots.forEach(([key, data]) => queryClient.setQueryData(key, data))
+      if (context?.prevActiveTimer !== undefined) queryClient.setQueryData(['active-timer'], context.prevActiveTimer)
     },
     onSuccess: ({ item, stoppedEntries }) => {
       queryClient.setQueryData<{ items: ScheduleTimeEntry[] }>(['schedule-time-entries', item.scheduleEntryId], (old) =>
@@ -467,22 +585,25 @@ export const SchedulePage = () => {
   const stopScheduleTimer = useMutation({
     mutationFn: (entryId: string) => api.stopScheduleTimer(entryId),
     onMutate: async (entryId) => {
-      await queryClient.cancelQueries({ queryKey: ['schedule'] })
       const snapshots = queryClient.getQueriesData<{ items: ScheduleEntry[] }>({ queryKey: ['schedule'] })
+      const prevActiveTimer = queryClient.getQueryData<{ active: ActiveTimerInfo | null }>(['active-timer'])
       const nowMs = Date.now()
       const current = scheduleEntries.find((item) => item.id === entryId)
       const optimisticElapsed = Math.max(1, getElapsedSecondsSnapshot(entryId, current?.timerStartedAt, nowMs))
       const baseTracked = current?.trackedSeconds ?? 0
       clearLocalTimerStart(entryId)
+      queryClient.setQueryData<{ active: ActiveTimerInfo | null }>(['active-timer'], { active: null })
       patchSchedule((items) =>
         items.map((item) =>
           item.id === entryId ? { ...item, timerStartedAt: null, trackedSeconds: baseTracked + optimisticElapsed } : item,
         ),
       )
-      return { snapshots, baseTracked }
+      void queryClient.cancelQueries({ queryKey: ['schedule'] })
+      return { snapshots, baseTracked, prevActiveTimer }
     },
     onError: (_error, _entryId, context) => {
       context?.snapshots.forEach(([key, data]) => queryClient.setQueryData(key, data))
+      if (context?.prevActiveTimer !== undefined) queryClient.setQueryData(['active-timer'], context.prevActiveTimer)
     },
     onSuccess: ({ item }, entryId, context) => {
       const baseTracked = context?.baseTracked ?? 0
@@ -499,25 +620,59 @@ export const SchedulePage = () => {
     },
   })
 
+  useEffect(() => {
+    const targetDate = searchParams.get('date')
+    const targetEntryId = searchParams.get('entryId')
+    if (targetDate && /^\d{4}-\d{2}-\d{2}$/.test(targetDate)) {
+      const parsed = parseISO(targetDate)
+      if (!Number.isNaN(parsed.getTime())) {
+        setAnchorDate(parsed)
+      }
+    }
+    if (!targetEntryId) return
+    const found = scheduleEntries.find((item) => item.id === targetEntryId)
+    if (found) {
+      setSheetEntry(found)
+      setIsSheetOpen(true)
+      const next = new URLSearchParams(searchParams)
+      next.delete('entryId')
+      next.delete('date')
+      setSearchParams(next, { replace: true })
+    }
+  }, [searchParams, scheduleEntries, setSearchParams])
+
   const grouped = useMemo(() => {
     const entries = scheduleQuery.data?.items ?? []
 
-    return days.map((day) => ({
-      key: format(day, 'yyyy-MM-dd'),
-      label: format(day, mode === 'week' ? 'EEEE, d MMM' : 'd MMMM', { locale: ru }),
-      items: entries
-        .filter((entry) => entry.entryDate === format(day, 'yyyy-MM-dd'))
-        .sort((left, right) => left.sortOrder - right.sortOrder),
-    }))
-  }, [days, scheduleQuery.data?.items, mode])
+    return days.map((day) => {
+      const dayKey = format(day, 'yyyy-MM-dd')
+      return {
+        key: dayKey,
+        label: formatRuDate(day, 'EEEE, d MMM'),
+        items: entries
+          .filter((entry) => entry.entryDate === dayKey)
+          .sort((left, right) => left.sortOrder - right.sortOrder),
+      }
+    })
+  }, [days, scheduleQuery.data?.items])
 
   return (
     <div className="min-h-full bg-background">
       <PageHeader
         title="Расписание"
         tabs={
-          <Tabs value={mode} onValueChange={(value) => setMode(value as ViewMode)}>
+          <Tabs
+            value={mode}
+            onValueChange={(value) => {
+              const nextMode = value as ViewMode
+              setMode(nextMode)
+              if (nextMode === 'day') {
+                setAnchorDate(new Date())
+              }
+            }}
+          >
             <TabsList>
+              <TabsTrigger value="day">День</TabsTrigger>
               <TabsTrigger value="week">Неделя</TabsTrigger>
               <TabsTrigger value="month">Месяц</TabsTrigger>
             </TabsList>
@@ -527,13 +682,21 @@ export const SchedulePage = () => {
           <div className="flex items-center gap-2">
             <Button
               variant="secondary"
-              onClick={() => setAnchorDate((value) => (mode === 'week' ? subWeeks(value, 1) : subMonths(value, 1)))}
+              onClick={() =>
+                setAnchorDate((value) =>
+                  mode === 'day' ? subDays(value, 1) : mode === 'week' ? subWeeks(value, 1) : subMonths(value, 1),
+                )
+              }
             >
               Назад
             </Button>
             <Button
               variant="secondary"
-              onClick={() => setAnchorDate((value) => (mode === 'week' ? addWeeks(value, 1) : addMonths(value, 1)))}
+              onClick={() =>
+                setAnchorDate((value) =>
+                  mode === 'day' ? addDays(value, 1) : mode === 'week' ? addWeeks(value, 1) : addMonths(value, 1),
+                )
+              }
             >
               Вперёд
             </Button>
@@ -564,7 +727,11 @@ export const SchedulePage = () => {
                 id: '',
                 userId: '',
                 entryDate: day.key,
+                endDate: null,
+                startTime: null,
+                endTime: null,
                 content: '',
+                notes: null,
                 taskId: null,
                 status: 'not_started',
                 plannedMinutes: null,
@@ -653,7 +820,7 @@ export const SchedulePage = () => {
                         key={entry.id}
                         data-schedule-row
                         className={cn(
-                          'group grid grid-cols-[1.25rem_minmax(200px,300px)_minmax(176px,220px)_minmax(140px,220px)_120px_1fr] items-center gap-3 px-4 py-2.5 text-sm sm:px-6',
+                          'group grid grid-cols-[1.25rem_minmax(210px,315px)_minmax(176px,220px)_minmax(140px,220px)_120px_1fr] items-center gap-3 px-4 py-2.5 text-sm sm:px-6',
                           dragOverId === entry.id && 'bg-accent',
                         )}
                         onDragOver={(event) => {
@@ -707,7 +874,12 @@ export const SchedulePage = () => {
                         >
                           <GripVertical className="h-4 w-4" />
                         </button>
-                        <div className="flex min-w-0 items-center gap-2">
+                        <div className="flex min-w-0 items-center gap-2 pr-5">
+                          {entry.startTime ? (
+                            <span className="shrink-0 text-[12px] tabular-nums text-muted-foreground">
+                              {entry.endTime ? `${entry.startTime}–${entry.endTime}` : entry.startTime}
+                            </span>
+                          ) : null}
                           <button
                             type="button"
                             onClick={() => {
@@ -752,23 +924,33 @@ export const SchedulePage = () => {
                             onChange={(nextStatus) => patchEntry.mutate({ id: entry.id, values: { status: nextStatus } })}
                           />
                         </div>
-                        <div className="flex justify-end">
+                        <div className="flex items-center justify-end gap-0.5">
                           <button
                             type="button"
+                            title="Дублировать"
+                            onClick={() => handleDuplicate(entry)}
+                            className="flex size-7 items-center justify-center rounded-lg text-muted-foreground hover:bg-background hover:text-foreground"
+                          >
+                            <Copy className="size-4" />
+                          </button>
+                          <button
+                            type="button"
+                            title="Редактировать"
                             onClick={() => {
                               setSheetEntry(entry)
                               setIsSheetOpen(true)
                             }}
-                            className="rounded-lg p-1.5 text-muted-foreground hover:bg-background"
+                            className="flex size-7 items-center justify-center rounded-lg text-muted-foreground hover:bg-background hover:text-foreground"
                           >
-                            <Pencil className="h-4 w-4" />
+                            <Pencil className="size-4" />
                           </button>
                           <button
                             type="button"
+                            title="Удалить"
                             onClick={() => setDeleteEntryId(entry.id)}
-                            className="rounded-lg p-1.5 text-muted-foreground hover:bg-background"
+                            className="flex size-7 items-center justify-center rounded-lg text-muted-foreground hover:bg-background hover:text-foreground"
                           >
-                            <Trash2 className="h-4 w-4" />
+                            <Trash2 className="size-4" />
                           </button>
                         </div>
                       </div>
@@ -783,13 +965,22 @@ export const SchedulePage = () => {
           })
         )}
       </div>
-      <Sheet open={isSheetOpen} onOpenChange={(open) => { if (!open) setIsSheetOpen(false) }}>
+      <Sheet
+        open={isSheetOpen}
+        onOpenChange={(open) => {
+          if (!open) {
+            setIsSheetOpen(false)
+            setSheetFormKey(null)
+          }
+        }}
+      >
         <SheetContent className="overflow-y-auto sm:max-w-lg">
           <SheetHeader>
             <SheetTitle>{sheetEntry?.id ? 'Редактировать запись' : 'Новая запись'}</SheetTitle>
           </SheetHeader>
           <div className="px-4 pb-4">
         <ScheduleEntryForm
+          key={sheetFormKey ?? (sheetEntry?.id || (sheetEntry ? `new-${sheetEntry.entryDate}` : 'new'))}
           entry={
             sheetEntry?.id
               ? (scheduleQuery.data?.items.find((item) => item.id === sheetEntry.id) ?? sheetEntry)
@@ -798,13 +989,27 @@ export const SchedulePage = () => {
           tasks={tasks}
           projectMap={projectMap}
           onSubmit={async (values) => {
-            if (sheetEntry?.id) {
-              await updateEntry.mutateAsync({ id: sheetEntry.id, values })
+            let targetId = sheetEntry?.id
+            if (targetId && pendingDuplicateRef.current?.tempId === targetId) {
+              const created = await pendingDuplicateRef.current.promise
+              targetId = created.id
+            }
+            if (targetId) {
+              await updateEntry.mutateAsync({ id: targetId, values })
               return
             }
 
             await createEntry.mutateAsync(values)
           }}
+          onDuplicate={
+            sheetEntry?.id
+              ? () => {
+                  const latest = scheduleQuery.data?.items.find((item) => item.id === sheetEntry.id) ?? sheetEntry
+                  handleDuplicate(latest)
+                }
+              : null
+          }
+          isDuplicating={false}
           onDelete={sheetEntry?.id ? async () => setDeleteEntryId(sheetEntry.id) : null}
           onStartTaskTimer={(taskId) => startTimer.mutate(taskId)}
           onStopTaskTimer={(taskId) => stopTimer.mutate(taskId)}
@@ -834,6 +1039,8 @@ const ScheduleEntryForm = ({
   tasks,
   projectMap,
   onSubmit,
+  onDuplicate,
+  isDuplicating,
   onDelete,
   onStartTaskTimer,
   onStopTaskTimer,
@@ -844,6 +1051,8 @@ const ScheduleEntryForm = ({
   tasks: Task[]
   projectMap: Map<string, Project>
   onSubmit: (values: ScheduleEntryPayload) => Promise<void>
+  onDuplicate: (() => void) | null
+  isDuplicating?: boolean
   onDelete: (() => Promise<void>) | null
   onStartTaskTimer: (taskId: string) => void
   onStopTaskTimer: (taskId: string) => void
@@ -852,6 +1061,7 @@ const ScheduleEntryForm = ({
 }) => {
   const queryClient = useQueryClient()
   const {
+    register,
     handleSubmit,
     control,
     setValue,
@@ -861,26 +1071,35 @@ const ScheduleEntryForm = ({
     defaultValues: entry
       ? {
           entryDate: entry.entryDate || format(new Date(), 'yyyy-MM-dd'),
-          content: entry.content ?? '',
+          startTime: entry.startTime ?? null,
+          endTime: entry.endTime ?? null,
+          content: plainTextFromHtml(entry.content ?? ''),
+          notes: entry.notes ?? '',
           taskId: entry.taskId ?? 'none',
           status: entry.status ?? 'not_started',
           plannedHours: entry.plannedMinutes ? Math.floor(entry.plannedMinutes / 60) : 0,
           plannedMinutePart: entry.plannedMinutes ? entry.plannedMinutes % 60 : 0,
-          sortOrder: entry.sortOrder,
+          sortOrder: entry.id ? entry.sortOrder : undefined,
         }
       : {
           entryDate: format(new Date(), 'yyyy-MM-dd'),
+          startTime: null,
+          endTime: null,
           content: '',
+          notes: '',
           taskId: 'none',
           status: 'not_started',
           plannedHours: 0,
           plannedMinutePart: 0,
-          sortOrder: 0,
+          sortOrder: undefined,
         },
   })
 
   const selectedTaskId = useWatch({ control, name: 'taskId' })
   const selectedStatus = useWatch({ control, name: 'status' })
+  const watchedEntryDate = useWatch({ control, name: 'entryDate' })
+  const watchedStartTime = useWatch({ control, name: 'startTime' })
+  const watchedEndTime = useWatch({ control, name: 'endTime' })
   const linkedTask = tasks.find((task) => task.id === selectedTaskId) ?? null
 
   const patchTasks = (updater: (items: Task[]) => Task[]) => {
@@ -923,14 +1142,19 @@ const ScheduleEntryForm = ({
 
   return (
     <form
+      noValidate
       className="space-y-4"
       onSubmit={handleSubmit(async (values) =>
         onSubmit(
           scheduleEntryPayloadSchema.parse({
             entryDate: values.entryDate,
-            content: values.content,
+            endDate: null,
+            startTime: values.startTime || null,
+            endTime: values.endTime || null,
+            content: values.content.trim(),
+            notes: values.notes && hasRichContent(values.notes) ? values.notes : null,
             status: values.status,
-            sortOrder: values.sortOrder,
+            sortOrder: entry?.id ? values.sortOrder : undefined,
             taskId: !values.taskId || values.taskId === 'none' ? null : values.taskId,
             plannedMinutes: values.plannedHours * 60 + values.plannedMinutePart || null,
           }),
@@ -964,12 +1188,21 @@ const ScheduleEntryForm = ({
           onStopTimer={() => onStopScheduleTimer(entry.id)}
         />
       ) : null}
+      <div>
+        <input className={sheetTitleClass} placeholder="Название записи" {...register('content')} />
+        {errors.content?.message ? <p className="mt-1 text-xs text-destructive">{errors.content.message}</p> : null}
+      </div>
       <div className="space-y-0.5">
         <PropertyRow icon={Calendar} label="День" error={errors.entryDate?.message}>
-          <Controller
-            control={control}
-            name="entryDate"
-            render={({ field }) => <DatePicker value={field.value} onChange={field.onChange} placeholder="Выберите день" />}
+          <ScheduleDateTimePicker
+            entryDate={watchedEntryDate}
+            startTime={watchedStartTime ?? null}
+            endTime={watchedEndTime ?? null}
+            onChange={(next) => {
+              setValue('entryDate', next.entryDate, { shouldDirty: true, shouldValidate: true })
+              setValue('startTime', next.startTime, { shouldDirty: true })
+              setValue('endTime', next.endTime, { shouldDirty: true })
+            }}
           />
         </PropertyRow>
         <PropertyRow icon={CircleDot} label="Статус" error={errors.status?.message}>
@@ -1047,11 +1280,12 @@ const ScheduleEntryForm = ({
       </div>
       <Controller
         control={control}
-        name="content"
+        name="notes"
         render={({ field }) => (
-          <div>
-            <RichTextEditor value={field.value ?? ''} onChange={field.onChange} placeholder="Что нужно сделать" />
-            {errors.content?.message ? <p className="mt-1 text-xs text-destructive">{errors.content.message}</p> : null}
+          <div className="border-t border-border pt-3">
+            <div className="mb-1.5 text-sm font-medium">Заметки</div>
+            <RichTextEditor value={field.value ?? ''} onChange={field.onChange} placeholder="Заметки…" />
+            {errors.notes?.message ? <p className="mt-1 text-xs text-destructive">{errors.notes.message}</p> : null}
           </div>
         )}
       />
@@ -1075,7 +1309,7 @@ const ScheduleEntryForm = ({
         />
       ) : null}
       <div className={sheetFooterClass}>
-        <div>
+        <div className="flex items-center gap-2">
           {onDelete ? (
             <Button
               type="button"
@@ -1085,6 +1319,11 @@ const ScheduleEntryForm = ({
               }}
             >
               Удалить
+            </Button>
+          ) : null}
+          {onDuplicate ? (
+            <Button type="button" variant="secondary" loading={isDuplicating} onClick={onDuplicate}>
+              Дублировать
             </Button>
           ) : null}
         </div>

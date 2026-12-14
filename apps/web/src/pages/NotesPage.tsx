@@ -1,7 +1,7 @@
 import { plainTextFromHtml, type Note, type NoteItem, type NoteTag } from '@luiza/shared'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { CheckCircle2, ChevronDown, Circle, Pencil, Pin, Plus, PlusCircle, Tag, X } from 'lucide-react'
-import { useMemo, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { PropertyRow, sheetFooterClass, sheetTitleClass } from '../components/property-row'
 import { RichTextEditor } from '../components/rich-text-editor'
 import {
@@ -34,12 +34,52 @@ const TagMark = ({ color, name }: { color: string; name: string }) => (
 
 const byNoteOrder = (left: Note, right: Note) => left.sortOrder - right.sortOrder || left.createdAt.localeCompare(right.createdAt)
 
+const AutoResizeTextarea = ({
+  value,
+  onChange,
+  onBlur,
+  onKeyDown,
+  placeholder,
+  className,
+}: {
+  value: string
+  onChange: (value: string) => void
+  onBlur?: () => void
+  onKeyDown?: (event: React.KeyboardEvent<HTMLTextAreaElement>) => void
+  placeholder?: string
+  className?: string
+}) => {
+  const ref = useRef<HTMLTextAreaElement | null>(null)
+
+  useLayoutEffect(() => {
+    const el = ref.current
+    if (!el) return
+    el.style.height = '0px'
+    el.style.height = `${el.scrollHeight}px`
+  }, [value])
+
+  return (
+    <textarea
+      ref={ref}
+      rows={1}
+      value={value}
+      placeholder={placeholder}
+      onChange={(event) => onChange(event.target.value)}
+      onBlur={onBlur}
+      onKeyDown={onKeyDown}
+      className={cn('w-full resize-none overflow-hidden bg-transparent leading-5 outline-none', className)}
+    />
+  )
+}
+
 const ItemToggle = ({
   done,
   onToggle,
+  className,
 }: {
   done: boolean
   onToggle: () => void
+  className?: string
 }) => (
   <button
     type="button"
@@ -47,7 +87,7 @@ const ItemToggle = ({
       event.stopPropagation()
       onToggle()
     }}
-    className="flex size-4 shrink-0 items-center justify-center text-muted-foreground"
+    className={cn('flex size-4 shrink-0 items-center justify-center text-muted-foreground', className)}
   >
     {done ? <CheckCircle2 className="size-4 text-primary" /> : <Circle className="size-4" />}
   </button>
@@ -130,11 +170,11 @@ const NoteCard = ({
       <div className="flex flex-col gap-2">
         {snippet ? <p className="line-clamp-3 text-sm leading-5 text-muted-foreground">{snippet}</p> : null}
         {openItems.length > 0 ? (
-          <div className="space-y-1">
+          <div className="space-y-2">
             {openItems.map((item) => (
-              <div key={item.id} className="flex h-5 items-center gap-2 text-sm">
-                <ItemToggle done={false} onToggle={() => onToggleItem(item)} />
-                <span className="min-w-0 leading-none">{item.title}</span>
+              <div key={item.id} className="flex items-start gap-2 text-sm leading-5">
+                <ItemToggle done={false} onToggle={() => onToggleItem(item)} className="mt-0.5" />
+                <span className="min-w-0 flex-1 break-words leading-5">{item.title}</span>
               </div>
             ))}
           </div>
@@ -147,19 +187,21 @@ const NoteCard = ({
                 event.stopPropagation()
                 onToggleDoneOpen()
               }}
-              className="mb-1 flex h-5 items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
+              className="flex h-5 items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
             >
               <ChevronDown className={cn('size-3.5 transition-transform', !doneOpen && '-rotate-90')} />
               {doneItems.length} выполнено
             </button>
-            {doneOpen
-              ? doneItems.map((item) => (
-                  <div key={item.id} className="flex h-5 items-center gap-2 text-sm text-muted-foreground">
-                    <ItemToggle done onToggle={() => onToggleItem(item)} />
-                    <span className="min-w-0 leading-none line-through">{item.title}</span>
+            {doneOpen ? (
+              <div className="mt-2 space-y-2">
+                {doneItems.map((item) => (
+                  <div key={item.id} className="flex items-start gap-2 text-sm leading-5 text-muted-foreground">
+                    <ItemToggle done onToggle={() => onToggleItem(item)} className="mt-0.5" />
+                    <span className="min-w-0 flex-1 break-words leading-5 line-through">{item.title}</span>
                   </div>
-                ))
-              : null}
+                ))}
+              </div>
+            ) : null}
           </div>
         ) : null}
       </div>
@@ -185,6 +227,8 @@ export const NotesPage = () => {
   const [pendingDelete, setPendingDelete] = useState<{ kind: 'note' | 'tag'; id: string } | null>(null)
   const [titleDraft, setTitleDraft] = useState('')
   const [bodyDraft, setBodyDraft] = useState('')
+  const [itemDrafts, setItemDrafts] = useState<Record<string, string>>({})
+  const [isSavingSheet, setIsSavingSheet] = useState(false)
   const [newItemTitle, setNewItemTitle] = useState('')
   const [newTagName, setNewTagName] = useState('')
   const [editingTagId, setEditingTagId] = useState<string | null>(null)
@@ -439,15 +483,77 @@ export const NotesPage = () => {
     setSheetNote(note)
     setTitleDraft(note.title === defaultNoteTitle ? '' : note.title)
     setBodyDraft(note.body ?? '')
+    setItemDrafts({})
     setNewItemTitle('')
     setIsSheetOpen(true)
   }
 
-  const saveTitle = () => {
+  useEffect(() => {
     if (!sheetNote) return
-    const next = titleDraft.trim()
-    if (!next || next === sheetNote.title) return
-    updateNote.mutate({ id: sheetNote.id, body: { title: next } })
+    const latest = notes.find((note) => note.id === sheetNote.id)
+    if (latest && latest !== sheetNote) {
+      setSheetNote(latest)
+    }
+  }, [notes, sheetNote])
+
+  const commitItemDraft = (item: NoteItem) => {
+    if (!sheetNote) return
+    const draft = itemDrafts[item.id]
+    if (draft === undefined) return
+    const next = draft.trim()
+    setItemDrafts((current) => {
+      const copy = { ...current }
+      delete copy[item.id]
+      return copy
+    })
+    if (next && next !== item.title) {
+      updateItem.mutate({ noteId: sheetNote.id, id: item.id, title: next })
+    }
+  }
+
+  const saveSheetAndClose = async () => {
+    if (!sheetNote) {
+      setIsSheetOpen(false)
+      return
+    }
+    setIsSavingSheet(true)
+    try {
+      const tasksToRun: Promise<unknown>[] = []
+
+      const nextTitle = titleDraft.trim() || defaultNoteTitle
+      const nextBody = bodyDraft && plainTextFromHtml(bodyDraft) ? bodyDraft : null
+      const notePatch: Parameters<typeof api.updateNote>[1] = {}
+      if (nextTitle !== sheetNote.title) notePatch.title = nextTitle
+      if ((sheetNote.body ?? null) !== nextBody) notePatch.body = nextBody
+      if (Object.keys(notePatch).length > 0) {
+        tasksToRun.push(updateNote.mutateAsync({ id: sheetNote.id, body: notePatch }))
+      }
+
+      for (const item of sheetNote.items) {
+        const draft = itemDrafts[item.id]
+        if (draft !== undefined) {
+          const next = draft.trim()
+          if (next && next !== item.title) {
+            tasksToRun.push(updateItem.mutateAsync({ noteId: sheetNote.id, id: item.id, title: next }))
+          }
+        }
+      }
+
+      const trimmedNew = newItemTitle.trim()
+      if (trimmedNew) {
+        tasksToRun.push(createItem.mutateAsync({ noteId: sheetNote.id, title: trimmedNew }))
+      }
+
+      if (tasksToRun.length > 0) {
+        await Promise.all(tasksToRun)
+      }
+
+      setItemDrafts({})
+      setIsSheetOpen(false)
+      setSheetNote(null)
+    } finally {
+      setIsSavingSheet(false)
+    }
   }
 
   const reorderNotes = async (fromId: string, toId: string, group: 'pinned' | 'rest') => {
@@ -675,15 +781,7 @@ export const NotesPage = () => {
         open={isSheetOpen}
         onOpenChange={(open) => {
           if (!open) {
-            if (sheetNote) {
-              const next = bodyDraft && plainTextFromHtml(bodyDraft) ? bodyDraft : null
-              if ((sheetNote.body ?? null) !== next) {
-                updateNote.mutate({ id: sheetNote.id, body: { body: next } })
-              }
-              saveTitle()
-            }
-            setIsSheetOpen(false)
-            setSheetNote(null)
+            void saveSheetAndClose()
           }
         }}
       >
@@ -711,13 +809,6 @@ export const NotesPage = () => {
                 placeholder={defaultNoteTitle}
                 value={titleDraft}
                 onChange={(event) => setTitleDraft(event.target.value)}
-                onBlur={saveTitle}
-                onKeyDown={(event) => {
-                  if (event.key === 'Enter') {
-                    event.preventDefault()
-                    saveTitle()
-                  }
-                }}
               />
               <div className="border-t border-border pt-3">
                 <div className="flex items-center gap-2 py-1 text-sm font-medium">
@@ -726,53 +817,47 @@ export const NotesPage = () => {
                     {doneCount}/{totalCount}
                   </span>
                 </div>
-                <div className="mt-1.5 space-y-0.5">
+                <div className="mt-1 space-y-0.5">
                   {sheetNote.items.map((item) => (
-                    <div key={item.id} className="group flex h-8 items-center gap-2.5 rounded-md pr-1.5 text-sm hover:bg-muted/40">
-                      <ItemToggle done={item.done} onToggle={() => toggleItem.mutate({ noteId: sheetNote.id, item })} />
-                      <input
-                        value={item.title}
+                    <div key={item.id} className="group flex items-start gap-2.5 rounded-md py-1 pr-1.5 text-sm hover:bg-muted/40">
+                      <ItemToggle done={item.done} onToggle={() => toggleItem.mutate({ noteId: sheetNote.id, item })} className="mt-0.5" />
+                      <AutoResizeTextarea
+                        value={itemDrafts[item.id] ?? item.title}
                         className={cn(
-                          'h-8 min-w-0 flex-1 bg-transparent leading-none outline-none',
+                          'min-w-0 flex-1 text-sm',
                           item.done && 'text-muted-foreground line-through',
                         )}
-                        onBlur={(event) => {
-                          const next = event.target.value.trim()
-                          if (next && next !== item.title) updateItem.mutate({ noteId: sheetNote.id, id: item.id, title: next })
-                        }}
-                        onChange={(event) =>
-                          setSheetNote((current) =>
-                            current
-                              ? {
-                                  ...current,
-                                  items: current.items.map((row) =>
-                                    row.id === item.id ? { ...row, title: event.target.value } : row,
-                                  ),
-                                }
-                              : current,
-                          )
+                        onBlur={() => commitItemDraft(item)}
+                        onChange={(nextValue) =>
+                          setItemDrafts((current) => ({ ...current, [item.id]: nextValue }))
                         }
+                        onKeyDown={(event) => {
+                          if (event.key === 'Enter' && !event.shiftKey) {
+                            event.preventDefault()
+                            event.currentTarget.blur()
+                          }
+                        }}
                       />
                       <button
                         type="button"
-                        className="rounded p-1 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100 hover:text-foreground"
+                        className="mt-0.5 rounded p-1 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100 hover:text-foreground"
                         onClick={() => deleteItem.mutate({ noteId: sheetNote.id, id: item.id })}
                       >
                         <X className="size-3.5" />
                       </button>
                     </div>
                   ))}
-                  <div className="flex h-8 items-center gap-2.5 text-sm">
-                    <span className="flex size-4 shrink-0 items-center justify-center text-muted-foreground/70">
+                  <div className="flex items-start gap-2.5 py-1 text-sm">
+                    <span className="mt-0.5 flex size-4 shrink-0 items-center justify-center text-muted-foreground/70">
                       <PlusCircle className="size-4" />
                     </span>
-                    <input
+                    <AutoResizeTextarea
                       value={newItemTitle}
                       placeholder="Новый пункт…"
-                      className="h-8 w-full bg-transparent leading-none outline-none placeholder:text-muted-foreground/70"
-                      onChange={(event) => setNewItemTitle(event.target.value)}
+                      className="min-w-0 flex-1 text-sm placeholder:text-muted-foreground/70"
+                      onChange={setNewItemTitle}
                       onKeyDown={(event) => {
-                        if (event.key === 'Enter' && newItemTitle.trim()) {
+                        if (event.key === 'Enter' && !event.shiftKey && newItemTitle.trim()) {
                           event.preventDefault()
                           createItem.mutate({ noteId: sheetNote.id, title: newItemTitle.trim() })
                         }
@@ -820,6 +905,9 @@ export const NotesPage = () => {
               <div className={sheetFooterClass}>
                 <Button type="button" variant="secondary" onClick={() => setPendingDelete({ kind: 'note', id: sheetNote.id })}>
                   Удалить
+                </Button>
+                <Button type="button" loading={isSavingSheet} onClick={() => void saveSheetAndClose()}>
+                  Сохранить
                 </Button>
               </div>
             </div>

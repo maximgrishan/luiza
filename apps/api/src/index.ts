@@ -5,6 +5,8 @@ import express, { type NextFunction, type Request, type Response } from 'express
 import helmet from 'helmet'
 import {
   authCredentialsSchema,
+  dateSchema,
+  formatTaskCode,
   goalPayloadSchema,
   goalStepPayloadSchema,
   goalStepUpdateSchema,
@@ -16,6 +18,7 @@ import {
   noteTagPayloadSchema,
   noteTagUpdateSchema,
   noteUpdateSchema,
+  plainTextFromHtml,
   projectPayloadSchema,
   projectUpdateSchema,
   scheduleEntryPayloadSchema,
@@ -148,7 +151,11 @@ type DbScheduleEntry = {
   id: string
   user_id: string
   entry_date: string
+  end_date: string | null
+  start_time: string | null
+  end_time: string | null
   content: string
+  notes: string | null
   task_id: string | null
   status: 'not_started' | 'in_progress' | 'done'
   planned_minutes: number | null
@@ -253,7 +260,7 @@ const taskColumns =
 const taskTimeEntryColumns =
   'id,task_id,user_id,started_at,ended_at,duration_seconds,note,created_at,updated_at'
 const scheduleColumns =
-  'id,user_id,entry_date,content,task_id,status,planned_minutes,sort_order,created_at,updated_at,schedule_time_entries(started_at,ended_at,duration_seconds)'
+  'id,user_id,entry_date,end_date,start_time,end_time,content,notes,task_id,status,planned_minutes,sort_order,created_at,updated_at,schedule_time_entries(started_at,ended_at,duration_seconds)'
 const scheduleTimeEntryColumns =
   'id,schedule_entry_id,user_id,started_at,ended_at,duration_seconds,note,created_at,updated_at'
 const goalColumns = 'id,user_id,title,description,target_date,status,sort_order,created_at,updated_at'
@@ -343,7 +350,11 @@ const mapScheduleEntry = (row: DbScheduleEntry) => {
     id: row.id,
     userId: row.user_id,
     entryDate: row.entry_date,
+    endDate: row.end_date ?? null,
+    startTime: row.start_time ?? null,
+    endTime: row.end_time ?? null,
     content: row.content,
+    notes: row.notes ?? null,
     taskId: row.task_id,
     status: row.status,
     plannedMinutes: row.planned_minutes,
@@ -512,14 +523,14 @@ const authMiddleware = asyncHandler(async (request, response, next) => {
   const token = request.headers.authorization?.replace(/^Bearer\s+/i, '').trim()
 
   if (!token) {
-    response.status(401).json({ error: 'Missing bearer token' })
+    response.status(401).json({ error: 'Требуется авторизация' })
     return
   }
 
   const user = await resolveUserFromToken(token)
 
   if (!user) {
-    response.status(401).json({ error: 'Invalid session token' })
+    response.status(401).json({ error: 'Недействительная сессия. Войдите снова' })
     return
   }
 
@@ -541,7 +552,7 @@ const requireProject = async (userId: string, projectId: string) => {
   }
 
   if (!data) {
-    throw new ResponseError(404, 'Project not found')
+    throw new ResponseError(404, 'Проект не найден')
   }
 
   return data
@@ -560,7 +571,7 @@ const requireTask = async (userId: string, taskId: string) => {
   }
 
   if (!data) {
-    throw new ResponseError(404, 'Task not found')
+    throw new ResponseError(404, 'Задача не найдена')
   }
 
   return data
@@ -579,7 +590,7 @@ const requireScheduleEntry = async (userId: string, entryId: string) => {
   }
 
   if (!data) {
-    throw new ResponseError(404, 'Schedule entry not found')
+    throw new ResponseError(404, 'Запись расписания не найдена')
   }
 
   return data
@@ -652,7 +663,7 @@ const requireGoal = async (userId: string, goalId: string) => {
   }
 
   if (!data) {
-    throw new ResponseError(404, 'Goal not found')
+    throw new ResponseError(404, 'Цель не найдена')
   }
 
   return data
@@ -671,7 +682,7 @@ const requireGoalStep = async (goalId: string, stepId: string) => {
   }
 
   if (!data) {
-    throw new ResponseError(404, 'Goal step not found')
+    throw new ResponseError(404, 'Шаг цели не найден')
   }
 
   return data
@@ -770,7 +781,7 @@ const loadNote = async (userId: string, noteId: string) => {
   }
 
   if (!data) {
-    throw new ResponseError(404, 'Note not found')
+    throw new ResponseError(404, 'Заметка не найдена')
   }
 
   return data as unknown as DbNote
@@ -782,7 +793,7 @@ const replaceNoteTags = async (userId: string, noteId: string, tagIds: string[])
     const { data, error } = await supabase.from('note_tags').select('id').eq('user_id', userId).in('id', uniqueIds)
     if (error) throw error
     if ((data ?? []).length !== uniqueIds.length) {
-      throw new ResponseError(400, 'Tag not found')
+      throw new ResponseError(400, 'Тег не найден')
     }
   }
 
@@ -812,6 +823,27 @@ const getNextGoalStepSortOrder = async (goalId: string, parentStepId: string | n
   return ((data?.[0] as { sort_order: number } | undefined)?.sort_order ?? -1) + 1
 }
 
+const localizeAuthError = (message?: string, fallback = 'Не удалось войти') => {
+  if (!message) return fallback
+  const normalized = message.toLowerCase()
+  if (normalized.includes('invalid login credentials') || normalized.includes('invalid credentials')) {
+    return 'Неверный email или пароль'
+  }
+  if (normalized.includes('email not confirmed')) {
+    return 'Email не подтверждён'
+  }
+  if (normalized.includes('too many requests') || normalized.includes('rate limit')) {
+    return 'Слишком много попыток. Попробуйте позже'
+  }
+  if (normalized.includes('user not found')) {
+    return 'Пользователь не найден'
+  }
+  if (normalized.includes('invalid refresh token') || normalized.includes('refresh token not found')) {
+    return 'Сессия истекла. Войдите снова'
+  }
+  return fallback
+}
+
 app.get('/api/health', (_request, response) => {
   response.json({ ok: true })
 })
@@ -823,7 +855,7 @@ app.post(
     const { data, error } = await supabase.auth.signInWithPassword(credentials)
 
     if (error || !data.session || !data.user) {
-      response.status(401).json({ error: error?.message ?? 'Unable to sign in' })
+      response.status(401).json({ error: localizeAuthError(error?.message, 'Не удалось войти') })
       return
     }
 
@@ -844,7 +876,7 @@ app.post(
     const { data, error } = await supabase.auth.refreshSession({ refresh_token })
 
     if (error || !data.session || !data.user) {
-      response.status(401).json({ error: error?.message ?? 'Unable to refresh' })
+      response.status(401).json({ error: localizeAuthError(error?.message, 'Не удалось обновить сессию') })
       return
     }
 
@@ -868,6 +900,108 @@ app.get(
   }),
 )
 
+app.get(
+  '/api/timer/active',
+  asyncHandler(async (request, response) => {
+    const userId = (request as AuthedRequest).user.id
+
+    const [taskRunningRes, scheduleRunningRes] = await Promise.all([
+      supabase
+        .from('task_time_entries')
+        .select('task_id,started_at')
+        .eq('user_id', userId)
+        .is('ended_at', null)
+        .order('started_at', { ascending: false })
+        .limit(1)
+        .maybeSingle<{ task_id: string; started_at: string }>(),
+      supabase
+        .from('schedule_time_entries')
+        .select('schedule_entry_id,started_at')
+        .eq('user_id', userId)
+        .is('ended_at', null)
+        .order('started_at', { ascending: false })
+        .limit(1)
+        .maybeSingle<{ schedule_entry_id: string; started_at: string }>(),
+    ])
+
+    if (taskRunningRes.error) throw taskRunningRes.error
+    if (scheduleRunningRes.error) throw scheduleRunningRes.error
+
+    if (taskRunningRes.data) {
+      const { data: taskRow, error: taskErr } = await supabase
+        .from('tasks')
+        .select('id,title,task_number,project_id,task_time_entries(started_at,ended_at,duration_seconds)')
+        .eq('id', taskRunningRes.data.task_id)
+        .eq('user_id', userId)
+        .maybeSingle<{
+          id: string
+          title: string
+          task_number: number
+          project_id: string
+          task_time_entries?: DbTaskTimeSummary[]
+        }>()
+      if (taskErr) throw taskErr
+      if (taskRow) {
+        const { data: projectRow } = await supabase
+          .from('projects')
+          .select('code')
+          .eq('id', taskRow.project_id)
+          .eq('user_id', userId)
+          .maybeSingle<{ code: string | null }>()
+        let trackedSeconds = 0
+        for (const entry of taskRow.task_time_entries ?? []) {
+          if (entry.ended_at !== null) trackedSeconds += entry.duration_seconds
+        }
+        response.json({
+          active: {
+            kind: 'task' as const,
+            id: taskRow.id,
+            title: taskRow.title,
+            code: formatTaskCode({ taskNumber: taskRow.task_number }, projectRow),
+            timerStartedAt: taskRunningRes.data.started_at,
+            trackedSeconds,
+          },
+        })
+        return
+      }
+    }
+
+    if (scheduleRunningRes.data) {
+      const { data: entryRow, error: entryErr } = await supabase
+        .from('schedule_entries')
+        .select('id,content,entry_date,schedule_time_entries(started_at,ended_at,duration_seconds)')
+        .eq('id', scheduleRunningRes.data.schedule_entry_id)
+        .eq('user_id', userId)
+        .maybeSingle<{
+          id: string
+          content: string
+          entry_date: string
+          schedule_time_entries?: DbScheduleTimeSummary[]
+        }>()
+      if (entryErr) throw entryErr
+      if (entryRow) {
+        let trackedSeconds = 0
+        for (const entry of entryRow.schedule_time_entries ?? []) {
+          if (entry.ended_at !== null) trackedSeconds += entry.duration_seconds
+        }
+        response.json({
+          active: {
+            kind: 'schedule' as const,
+            id: entryRow.id,
+            title: plainTextFromHtml(entryRow.content) || 'Запись расписания',
+            entryDate: entryRow.entry_date,
+            timerStartedAt: scheduleRunningRes.data.started_at,
+            trackedSeconds,
+          },
+        })
+        return
+      }
+    }
+
+    response.json({ active: null })
+  }),
+)
+
 const imageMimeExt: Record<string, string> = {
   'image/png': 'png',
   'image/jpeg': 'jpg',
@@ -884,11 +1018,11 @@ app.post(
     const contentType = (request.headers['content-type'] ?? '').split(';')[0]?.trim().toLowerCase() ?? ''
     const ext = imageMimeExt[contentType]
     if (!ext) {
-      throw new ResponseError(400, 'Unsupported image type')
+      throw new ResponseError(400, 'Неподдерживаемый формат изображения')
     }
     const body = request.body as Buffer
     if (!Buffer.isBuffer(body) || body.length === 0) {
-      throw new ResponseError(400, 'Empty image payload')
+      throw new ResponseError(400, 'Пустой файл изображения')
     }
 
     const storagePath = `${userId}/${crypto.randomUUID()}.${ext}`
@@ -1004,7 +1138,7 @@ app.patch(
     }
 
     if (!data) {
-      throw new ResponseError(404, 'Project not found')
+      throw new ResponseError(404, 'Проект не найден')
     }
 
     response.json({ item: mapProject(data) })
@@ -1030,7 +1164,7 @@ app.delete(
     }
 
     if (!data) {
-      throw new ResponseError(404, 'Project not found')
+      throw new ResponseError(404, 'Проект не найден')
     }
 
     response.status(204).send()
@@ -1083,7 +1217,7 @@ app.post(
     if (parentTaskId) {
       const parentTask = await requireTask(userId, parentTaskId)
       if (parentTask.parent_task_id !== null) {
-        throw new ResponseError(400, 'Subtasks cannot be nested more than one level')
+        throw new ResponseError(400, 'Подзадачи нельзя вкладывать глубже одного уровня')
       }
     }
 
@@ -1142,11 +1276,11 @@ app.patch(
     }
     if (payload.parentTaskId) {
       if (payload.parentTaskId === taskId) {
-        throw new ResponseError(400, 'Task cannot be its own parent')
+        throw new ResponseError(400, 'Задача не может быть родителем самой себя')
       }
       const parentTask = await requireTask(userId, payload.parentTaskId)
       if (parentTask.parent_task_id !== null) {
-        throw new ResponseError(400, 'Subtasks cannot be nested more than one level')
+        throw new ResponseError(400, 'Подзадачи нельзя вкладывать глубже одного уровня')
       }
     }
 
@@ -1192,7 +1326,7 @@ app.patch(
     }
 
     if (!data) {
-      throw new ResponseError(404, 'Task not found')
+      throw new ResponseError(404, 'Задача не найдена')
     }
 
     response.json({ item: mapTask(data) })
@@ -1218,7 +1352,7 @@ app.delete(
     }
 
     if (!data) {
-      throw new ResponseError(404, 'Task not found')
+      throw new ResponseError(404, 'Задача не найдена')
     }
 
     response.status(204).send()
@@ -1316,7 +1450,7 @@ app.post(
     }
 
     if (!running) {
-      throw new ResponseError(404, 'Active timer not found')
+      throw new ResponseError(404, 'Активный таймер не найден')
     }
 
     const now = new Date()
@@ -1392,7 +1526,7 @@ app.patch(
     }
 
     if (!existing) {
-      throw new ResponseError(404, 'Time entry not found')
+      throw new ResponseError(404, 'Запись времени не найдена')
     }
 
     const nextStartedAt = payload.startedAt ?? existing.started_at
@@ -1442,7 +1576,7 @@ app.delete(
     }
 
     if (!data) {
-      throw new ResponseError(404, 'Time entry not found')
+      throw new ResponseError(404, 'Запись времени не найдена')
     }
 
     response.status(204).send()
@@ -1459,8 +1593,8 @@ app.get(
       .from('schedule_entries')
       .select(scheduleColumns)
       .eq('user_id', userId)
-      .gte('entry_date', filters.from)
       .lte('entry_date', filters.to)
+      .or(`end_date.gte.${filters.from},and(end_date.is.null,entry_date.gte.${filters.from})`)
       .order('entry_date', { ascending: true })
       .order('sort_order', { ascending: true })
 
@@ -1487,7 +1621,11 @@ app.post(
       .insert({
         user_id: userId,
         entry_date: payload.entryDate,
+        end_date: payload.endDate ?? null,
+        start_time: payload.startTime ?? null,
+        end_time: payload.endTime ?? null,
         content: payload.content,
+        notes: payload.notes ?? null,
         task_id: payload.taskId ?? null,
         status: payload.status,
         planned_minutes: payload.plannedMinutes ?? null,
@@ -1515,7 +1653,11 @@ app.patch(
     const update: Record<string, unknown> = {}
 
     if (payload.entryDate !== undefined) update.entry_date = payload.entryDate
+    if (payload.endDate !== undefined) update.end_date = payload.endDate ?? null
+    if (payload.startTime !== undefined) update.start_time = payload.startTime ?? null
+    if (payload.endTime !== undefined) update.end_time = payload.endTime ?? null
     if (payload.content !== undefined) update.content = payload.content
+    if (payload.notes !== undefined) update.notes = payload.notes ?? null
     if (payload.taskId !== undefined) update.task_id = payload.taskId
     if (payload.status !== undefined) update.status = payload.status
     if (payload.plannedMinutes !== undefined) update.planned_minutes = payload.plannedMinutes
@@ -1534,10 +1676,31 @@ app.patch(
     }
 
     if (!data) {
-      throw new ResponseError(404, 'Schedule entry not found')
+      throw new ResponseError(404, 'Запись расписания не найдена')
     }
 
     response.json({ item: mapScheduleEntry(data) })
+  }),
+)
+
+app.delete(
+  '/api/schedule/cleanup',
+  asyncHandler(async (request, response) => {
+    const userId = (request as AuthedRequest).user.id
+    const { before } = parseQuery(z.object({ before: dateSchema }), request.query)
+
+    const { data, error } = await supabase
+      .from('schedule_entries')
+      .delete()
+      .eq('user_id', userId)
+      .lt('entry_date', before)
+      .select('id')
+
+    if (error) {
+      throw error
+    }
+
+    response.json({ deletedCount: (data ?? []).length })
   }),
 )
 
@@ -1560,7 +1723,7 @@ app.delete(
     }
 
     if (!data) {
-      throw new ResponseError(404, 'Schedule entry not found')
+      throw new ResponseError(404, 'Запись расписания не найдена')
     }
 
     response.status(204).send()
@@ -1658,7 +1821,7 @@ app.post(
     }
 
     if (!running) {
-      throw new ResponseError(404, 'Active timer not found')
+      throw new ResponseError(404, 'Активный таймер не найден')
     }
 
     const now = new Date()
@@ -1734,7 +1897,7 @@ app.patch(
     }
 
     if (!existing) {
-      throw new ResponseError(404, 'Time entry not found')
+      throw new ResponseError(404, 'Запись времени не найдена')
     }
 
     const nextStartedAt = payload.startedAt ?? existing.started_at
@@ -1784,7 +1947,7 @@ app.delete(
     }
 
     if (!data) {
-      throw new ResponseError(404, 'Time entry not found')
+      throw new ResponseError(404, 'Запись времени не найдена')
     }
 
     response.status(204).send()
@@ -1877,7 +2040,7 @@ app.patch(
     }
 
     if (!data) {
-      throw new ResponseError(404, 'Goal not found')
+      throw new ResponseError(404, 'Цель не найдена')
     }
 
     response.json({ item: mapGoal(data) })
@@ -1907,7 +2070,7 @@ app.delete(
     }
 
     if (!data) {
-      throw new ResponseError(404, 'Goal not found')
+      throw new ResponseError(404, 'Цель не найдена')
     }
 
     response.status(204).send()
@@ -1933,7 +2096,7 @@ app.post(
     }
 
     if (!data) {
-      throw new ResponseError(404, 'Goal not found')
+      throw new ResponseError(404, 'Цель не найдена')
     }
 
     response.json({ item: mapGoal(data) })
@@ -1974,7 +2137,7 @@ app.post(
     if (parentStepId) {
       const parentStep = await requireGoalStep(goalId, parentStepId)
       if (parentStep.parent_step_id !== null) {
-        throw new ResponseError(400, 'Substeps cannot be nested more than one level')
+        throw new ResponseError(400, 'Подшаги нельзя вкладывать глубже одного уровня')
       }
     }
 
@@ -2014,11 +2177,11 @@ app.patch(
     const payload = parseBody<GoalStepUpdate>(goalStepUpdateSchema, request.body)
     if (payload.parentStepId) {
       if (payload.parentStepId === stepId) {
-        throw new ResponseError(400, 'Step cannot be its own parent')
+        throw new ResponseError(400, 'Шаг не может быть родителем самого себя')
       }
       const parentStep = await requireGoalStep(goalId, payload.parentStepId)
       if (parentStep.parent_step_id !== null) {
-        throw new ResponseError(400, 'Substeps cannot be nested more than one level')
+        throw new ResponseError(400, 'Подшаги нельзя вкладывать глубже одного уровня')
       }
     }
 
@@ -2045,7 +2208,7 @@ app.patch(
     }
 
     if (!data) {
-      throw new ResponseError(404, 'Goal step not found')
+      throw new ResponseError(404, 'Шаг цели не найден')
     }
 
     response.json({ item: mapGoalStep(data) })
@@ -2073,7 +2236,7 @@ app.delete(
     }
 
     if (!data) {
-      throw new ResponseError(404, 'Goal step not found')
+      throw new ResponseError(404, 'Шаг цели не найден')
     }
 
     response.status(204).send()
@@ -2134,7 +2297,7 @@ app.patch(
       .maybeSingle<DbNoteTag>()
 
     if (error) throw error
-    if (!data) throw new ResponseError(404, 'Tag not found')
+    if (!data) throw new ResponseError(404, 'Тег не найден')
     response.json({ item: mapNoteTag(data) })
   }),
 )
@@ -2146,7 +2309,7 @@ app.delete(
     const tagId = routeParam(request.params.id)
     const { data, error } = await supabase.from('note_tags').delete().eq('id', tagId).eq('user_id', userId).select('id').maybeSingle()
     if (error) throw error
-    if (!data) throw new ResponseError(404, 'Tag not found')
+    if (!data) throw new ResponseError(404, 'Тег не найден')
     response.status(204).send()
   }),
 )
@@ -2226,7 +2389,7 @@ app.patch(
         .select('id')
         .maybeSingle()
       if (error) throw error
-      if (!data) throw new ResponseError(404, 'Note not found')
+      if (!data) throw new ResponseError(404, 'Заметка не найдена')
     } else {
       await loadNote(userId, noteId)
     }
@@ -2343,7 +2506,7 @@ app.patch(
       .maybeSingle<DbNoteItem>()
 
     if (error) throw error
-    if (!data) throw new ResponseError(404, 'Note item not found')
+    if (!data) throw new ResponseError(404, 'Пункт заметки не найден')
     response.json({ item: mapNoteItem(data) })
   }),
 )
@@ -2357,7 +2520,7 @@ app.delete(
     await loadNote(userId, noteId)
     const { data, error } = await supabase.from('note_items').delete().eq('id', itemId).eq('note_id', noteId).select('id').maybeSingle()
     if (error) throw error
-    if (!data) throw new ResponseError(404, 'Note item not found')
+    if (!data) throw new ResponseError(404, 'Пункт заметки не найден')
     response.status(204).send()
   }),
 )
@@ -2369,8 +2532,9 @@ app.use((error: unknown, _request: Request, response: Response, _next: NextFunct
   }
 
   if (error instanceof z.ZodError) {
+    const firstIssue = error.issues[0]?.message
     response.status(400).json({
-      error: 'Validation error',
+      error: firstIssue ?? 'Ошибка валидации',
       details: error.flatten(),
     })
     return
@@ -2386,7 +2550,7 @@ app.use((error: unknown, _request: Request, response: Response, _next: NextFunct
     return
   }
 
-  response.status(500).json({ error: 'Unknown server error' })
+  response.status(500).json({ error: 'Неизвестная ошибка сервера' })
 })
 
 app.listen(env.PORT, () => {

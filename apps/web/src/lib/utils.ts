@@ -17,12 +17,14 @@ import { ru } from 'date-fns/locale'
 
 export const cn = (...inputs: ClassValue[]) => twMerge(clsx(inputs))
 
+export const formatRuDate = (date: Date, pattern: string) => format(date, pattern, { locale: ru }).replace(/\./g, '')
+
 export const formatDateLabel = (value: string | null | undefined, pattern = 'd MMM') => {
   if (!value) {
     return '—'
   }
 
-  return format(parseISO(value), pattern, { locale: ru })
+  return formatRuDate(parseISO(value), pattern)
 }
 
 export const formatDateTimeLabel = (value: string | null | undefined) => formatDateLabel(value, 'd MMMM yyyy, HH:mm')
@@ -35,12 +37,12 @@ export const formatTaskDateRange = (startAt: string | null | undefined, endAt: s
     const start = parseISO(startAt)
     const end = parseISO(endAt)
     if (isSameDay(start, end)) {
-      return format(start, 'd MMM', { locale: ru })
+      return formatRuDate(start, 'd MMM')
     }
-    return `${format(start, 'd MMM', { locale: ru })} – ${format(end, 'd MMM', { locale: ru })}`
+    return `${formatRuDate(start, 'd MMM')} – ${formatRuDate(end, 'd MMM')}`
   }
-  if (startAt) return format(parseISO(startAt), 'd MMM', { locale: ru })
-  return `до ${format(parseISO(endAt as string), 'd MMM', { locale: ru })}`
+  if (startAt) return formatRuDate(parseISO(startAt), 'd MMM')
+  return `до ${formatRuDate(parseISO(endAt as string), 'd MMM')}`
 }
 
 export const formatDateTimeInput = (value: string | null | undefined) => {

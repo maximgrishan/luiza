@@ -15,6 +15,7 @@ import {
   Menu,
   MoreHorizontal,
   Plus,
+  Settings,
   StickyNote,
   Target,
   X,
@@ -106,6 +107,15 @@ export const AppShell = ({
             </button>
           </DropdownMenuTrigger>
           <DropdownMenuContent className="w-56" align="start">
+            <DropdownMenuItem
+              onClick={() => {
+                onNavigate?.()
+                navigate('/settings')
+              }}
+            >
+              <Settings />
+              Настройки
+            </DropdownMenuItem>
             <DropdownMenuItem onClick={onSignOut}>
               <LogOut />
               Выйти

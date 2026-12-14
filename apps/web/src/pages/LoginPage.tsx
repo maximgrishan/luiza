@@ -32,7 +32,7 @@ export const LoginPage = ({ onSuccess }: { onSuccess: () => void }) => {
   })
 
   return (
-    <div className="flex min-h-screen items-center justify-center bg-background px-4">
+    <div className="flex h-dvh items-center justify-center overflow-hidden bg-background px-4">
       <div className="w-full max-w-sm space-y-4">
         <div className="flex flex-col items-center text-center">
           <LuizaLogo className="size-10" />
@@ -42,7 +42,7 @@ export const LoginPage = ({ onSuccess }: { onSuccess: () => void }) => {
         </div>
         <Card>
           <CardContent>
-          <form className="space-y-4" onSubmit={onSubmit}>
+          <form className="space-y-4" onSubmit={onSubmit} noValidate>
             <Field label="Email" error={errors.email?.message}>
               <Input type="email" placeholder="you@example.com" {...register('email')} />
             </Field>
