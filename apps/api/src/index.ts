@@ -1342,7 +1342,6 @@ app.patch(
     if (payload.projectId !== undefined) update.project_id = payload.projectId
     if (payload.parentTaskId !== undefined) update.parent_task_id = payload.parentTaskId
     if (payload.title !== undefined) update.title = payload.title
-    if (payload.category !== undefined) update.category = payload.category || null
     if (payload.description !== undefined) update.description = payload.description ?? null
     if (payload.startAt !== undefined) update.start_at = payload.startAt
     if (payload.endAt !== undefined) update.end_at = payload.endAt
@@ -2099,7 +2098,6 @@ app.patch(
     const update: Record<string, unknown> = {}
 
     if (payload.title !== undefined) update.title = payload.title
-    if (payload.category !== undefined) update.category = payload.category || null
     if (payload.description !== undefined) update.description = payload.description ?? null
     if (payload.targetDate !== undefined) update.target_date = payload.targetDate
     if (payload.status !== undefined) update.status = payload.status
@@ -2267,7 +2265,6 @@ app.patch(
 
     if (payload.parentStepId !== undefined) update.parent_step_id = payload.parentStepId
     if (payload.title !== undefined) update.title = payload.title
-    if (payload.category !== undefined) update.category = payload.category || null
     if (payload.description !== undefined) update.description = payload.description ?? null
     if (payload.startAt !== undefined) update.start_at = payload.startAt
     if (payload.endAt !== undefined) update.end_at = payload.endAt
