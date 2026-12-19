@@ -897,6 +897,9 @@ const createAuthClient = () =>
       autoRefreshToken: false,
       persistSession: false,
     },
+    realtime: {
+      transport: ws as never,
+    },
   })
 
 app.post(
