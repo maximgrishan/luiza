@@ -1,4 +1,5 @@
 import { clsx, type ClassValue } from 'clsx'
+import { twMerge } from 'tailwind-merge'
 import {
   addDays,
   endOfMonth,
@@ -12,15 +13,36 @@ import {
   startOfMonth,
   startOfWeek,
 } from 'date-fns'
+import { ru } from 'date-fns/locale'
 
-export const cn = (...inputs: ClassValue[]) => clsx(inputs)
+export const cn = (...inputs: ClassValue[]) => twMerge(clsx(inputs))
+
+export const formatRuDate = (date: Date, pattern: string) => format(date, pattern, { locale: ru }).replace(/\./g, '')
 
 export const formatDateLabel = (value: string | null | undefined, pattern = 'd MMM') => {
   if (!value) {
     return '—'
   }
 
-  return format(parseISO(value), pattern)
+  return formatRuDate(parseISO(value), pattern)
+}
+
+export const formatDateTimeLabel = (value: string | null | undefined) => formatDateLabel(value, 'd MMMM yyyy, HH:mm')
+
+export const formatTaskDeadline = (value: string | null | undefined) => formatDateLabel(value, 'd MMMM')
+
+export const formatTaskDateRange = (startAt: string | null | undefined, endAt: string | null | undefined) => {
+  if (!startAt && !endAt) return null
+  if (startAt && endAt) {
+    const start = parseISO(startAt)
+    const end = parseISO(endAt)
+    if (isSameDay(start, end)) {
+      return formatRuDate(start, 'd MMM')
+    }
+    return `${formatRuDate(start, 'd MMM')} – ${formatRuDate(end, 'd MMM')}`
+  }
+  if (startAt) return formatRuDate(parseISO(startAt), 'd MMM')
+  return `до ${formatRuDate(parseISO(endAt as string), 'd MMM')}`
 }
 
 export const formatDateTimeInput = (value: string | null | undefined) => {
@@ -34,13 +56,22 @@ export const formatDateTimeInput = (value: string | null | undefined) => {
 }
 
 export const toIsoDateTime = (value: string) => {
+  if (/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+    const [year, month, day] = value.split('-').map(Number)
+    return new Date(year, month - 1, day, 12, 0, 0).toISOString()
+  }
+
   const date = new Date(value)
   return date.toISOString()
 }
 
 export const today = () => new Date()
 
-export const getTaskGroupLabel = (startAt: string) => {
+export const getTaskGroupLabel = (startAt: string | null) => {
+  if (!startAt) {
+    return 'Без срока'
+  }
+
   const date = parseISO(startAt)
   const now = today()
 

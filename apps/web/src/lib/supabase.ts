@@ -1,10 +1,47 @@
-import { createClient } from '@supabase/supabase-js'
-
-const supabaseUrl = import.meta.env.VITE_SUPABASE_URL
-const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY
-
-if (!supabaseUrl || !supabaseAnonKey) {
-  throw new Error('Missing Supabase environment variables')
+export type AuthSession = {
+  access_token: string
+  refresh_token: string
+  expires_at?: number
+  user: {
+    id: string
+    email?: string | null
+  }
 }
 
-export const supabase = createClient(supabaseUrl, supabaseAnonKey)
+const STORAGE_KEY = 'luiza-auth'
+
+type Listener = (session: AuthSession | null) => void
+
+const listeners = new Set<Listener>()
+
+export const readSession = (): AuthSession | null => {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY)
+    if (!raw) {
+      return null
+    }
+    const session = JSON.parse(raw) as AuthSession
+    if (!session?.access_token || !session?.refresh_token || !session.user?.id) {
+      return null
+    }
+    return session
+  } catch {
+    return null
+  }
+}
+
+export const writeSession = (session: AuthSession | null) => {
+  if (session) {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(session))
+  } else {
+    localStorage.removeItem(STORAGE_KEY)
+  }
+  listeners.forEach((listener) => listener(session))
+}
+
+export const subscribeSession = (listener: Listener) => {
+  listeners.add(listener)
+  return () => {
+    listeners.delete(listener)
+  }
+}

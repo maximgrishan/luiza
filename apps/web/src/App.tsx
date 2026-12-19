@@ -1,19 +1,22 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import type { Session } from '@supabase/supabase-js'
 import { LoaderCircle } from 'lucide-react'
 import { Navigate, Outlet, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
 import { api } from './lib/api'
-import { supabase } from './lib/supabase'
+import { type AuthSession, readSession, subscribeSession } from './lib/supabase'
 import { AppShell } from './components/ui'
+import { FloatingActiveTimer } from './components/floating-active-timer'
 import { LoginPage } from './pages/LoginPage'
 import { TasksPage } from './pages/TasksPage'
 import { ProjectsPage } from './pages/ProjectsPage'
 import { SchedulePage } from './pages/SchedulePage'
 import { GoalsPage } from './pages/GoalsPage'
 import { ArchivePage } from './pages/ArchivePage'
+import { NotesPage } from './pages/NotesPage'
+import { ProfilePage } from './pages/ProfilePage'
+import { SettingsPage } from './pages/SettingsPage'
 
-const ProtectedLayout = ({ session }: { session: Session }) => {
+const ProtectedLayout = ({ session }: { session: AuthSession }) => {
   const navigate = useNavigate()
   const [projectSearch, setProjectSearch] = useState('')
 
@@ -39,15 +42,16 @@ const ProtectedLayout = ({ session }: { session: Session }) => {
       onProjectSearchChange={setProjectSearch}
       onOpenProject={(projectId) => navigate(`/tasks?projectId=${projectId}`)}
       onSignOut={() => {
-        void supabase.auth.signOut()
+        api.signOut()
       }}
     >
       <Outlet />
+      <FloatingActiveTimer />
     </AppShell>
   )
 }
 
-const AppRoutes = ({ session, refreshSession }: { session: Session | null; refreshSession: () => void }) => {
+const AppRoutes = ({ session, refreshSession }: { session: AuthSession | null; refreshSession: () => void }) => {
   const location = useLocation()
 
   if (!session && location.pathname !== '/login') {
@@ -59,46 +63,42 @@ const AppRoutes = ({ session, refreshSession }: { session: Session | null; refre
       <Route path="/login" element={session ? <Navigate to="/tasks" replace /> : <LoginPage onSuccess={refreshSession} />} />
       <Route path="/" element={session ? <ProtectedLayout session={session} /> : <Navigate to="/login" replace />}>
         <Route index element={<Navigate to="/tasks" replace />} />
-        <Route path="/tasks" element={<TasksPage mode="mine" />} />
-        <Route path="/tasks/all" element={<TasksPage mode="all" />} />
+        <Route path="/tasks" element={<TasksPage />} />
+        <Route path="/tasks/all" element={<Navigate to="/tasks" replace />} />
         <Route path="/projects" element={<ProjectsPage />} />
         <Route path="/schedule" element={<SchedulePage />} />
         <Route path="/goals" element={<GoalsPage />} />
         <Route path="/goals/:goalId" element={<GoalsPage />} />
+        <Route path="/notes" element={<NotesPage />} />
+        <Route path="/profile" element={<ProfilePage />} />
         <Route path="/archive" element={<ArchivePage />} />
+        <Route path="/settings" element={<SettingsPage />} />
       </Route>
     </Routes>
   )
 }
 
 function App() {
-  const [session, setSession] = useState<Session | null>(null)
+  const [session, setSession] = useState<AuthSession | null>(null)
   const [isLoading, setIsLoading] = useState(true)
 
   const refreshSession = () => {
-    void supabase.auth.getSession().then(({ data }) => {
-      setSession(data.session)
-      setIsLoading(false)
-    })
+    setSession(readSession())
+    setIsLoading(false)
   }
 
   useEffect(() => {
     refreshSession()
-
-    const {
-      data: { subscription },
-    } = supabase.auth.onAuthStateChange((_event, nextSession) => {
+    return subscribeSession((nextSession) => {
       setSession(nextSession)
       setIsLoading(false)
     })
-
-    return () => subscription.unsubscribe()
   }, [])
 
   if (isLoading) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-[var(--surface)]">
-        <LoaderCircle className="h-5 w-5 animate-spin text-[var(--text-muted)]" />
+      <div className="flex min-h-screen items-center justify-center bg-background">
+        <LoaderCircle className="size-5 animate-spin text-muted-foreground" />
       </div>
     )
   }
