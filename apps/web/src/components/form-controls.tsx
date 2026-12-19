@@ -33,7 +33,7 @@ const formatPickerDate = (value?: string | null) => {
     return ''
   }
 
-  return format(date, 'd MMMM', { locale: ru })
+  return formatRuDate(date, date.getFullYear() === new Date().getFullYear() ? 'd MMM' : 'd MMM yyyy')
 }
 
 const formatPickerDateTime = (value?: string | null) => {
@@ -71,7 +71,7 @@ export const Select = ({
   placeholder?: string
 }) => (
   <SelectRoot value={value || undefined} onValueChange={onChange}>
-    <SelectTrigger className="h-8 w-auto max-w-full">
+    <SelectTrigger size="sm" className="w-auto max-w-full">
       <SelectValue placeholder={placeholder} />
     </SelectTrigger>
     <SelectContent position="popper" className="min-w-[12rem]">
@@ -192,7 +192,7 @@ export const SearchableSelect = ({
                   option.value === value && 'bg-accent text-accent-foreground',
                 )}
               >
-                {option.icon ? <span className="mt-0.5 shrink-0">{option.icon}</span> : null}
+                {option.icon ? <span className="flex h-5 shrink-0 items-center">{option.icon}</span> : null}
                 <span className="min-w-0 flex-1">
                   <span className="block break-words whitespace-normal">{option.label}</span>
                   {option.meta ? <span className="mt-0.5 block text-xs text-muted-foreground">{option.meta}</span> : null}

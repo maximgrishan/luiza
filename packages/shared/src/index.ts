@@ -9,7 +9,19 @@ const requiredRichTextSchema = richTextSchema.refine((value) => hasRichContent(v
 export const paymentTypeSchema = z.enum(['hourly', 'fixed', 'none'])
 export const taskPaymentStatusSchema = z.enum(['unpaid', 'partial', 'paid'])
 export const projectStatusSchema = z.enum(['active', 'paused', 'completed', 'archived'])
-export const taskStatusSchema = z.enum(['todo', 'in_progress', 'done', 'cancelled'])
+export const taskStatusToneSchema = z.enum(['gray', 'yellow', 'orange', 'red', 'pink', 'purple', 'blue', 'cyan', 'green'])
+export const taskStatusConfigSchema = z.object({
+  id: z.string().trim().min(1).max(60),
+  label: z.string().trim().min(1, 'Введите название статуса').max(60, 'Название слишком длинное'),
+  tone: taskStatusToneSchema,
+})
+export const DEFAULT_TASK_STATUSES: z.infer<typeof taskStatusConfigSchema>[] = [
+  { id: 'todo', label: 'К выполнению', tone: 'gray' },
+  { id: 'in_progress', label: 'В работе', tone: 'yellow' },
+  { id: 'review', label: 'На проверке', tone: 'blue' },
+  { id: 'done', label: 'Готово', tone: 'green' },
+]
+export const taskStatusSchema = z.string().trim().min(1, 'Выберите статус').max(60)
 export const goalStatusSchema = z.enum(['not_started', 'in_progress', 'completed'])
 export const scheduleStatusSchema = z.enum(['not_started', 'in_progress', 'done'])
 
@@ -81,6 +93,7 @@ export const profileSchema = z.object({
   educationLevel: nullableString,
   skills: z.array(z.string().trim().min(1).max(60)),
   portfolioCategories: z.array(z.string().trim().min(1).max(80)),
+  taskStatuses: z.array(taskStatusConfigSchema),
   socialLinks: z.array(profileSocialLinkSchema),
   education: z.array(profileEducationItemSchema),
   languages: z.array(profileLanguageItemSchema),
@@ -111,6 +124,7 @@ export const profileUpdateSchema = z
     educationLevel: optionalNullableText(120, 'Текст слишком длинный'),
     skills: z.array(z.string().trim().min(1).max(60, 'Навык слишком длинный')).optional(),
     portfolioCategories: z.array(z.string().trim().min(1).max(80, 'Название слишком длинное')).optional(),
+    taskStatuses: z.array(taskStatusConfigSchema).min(1, 'Должен остаться хотя бы один статус').optional(),
     socialLinks: z.array(profileSocialLinkSchema).optional(),
     education: z.array(profileEducationItemSchema).optional(),
     languages: z.array(profileLanguageItemSchema).optional(),
@@ -173,6 +187,9 @@ export const profilePortfolioItemSchema = z.object({
   userId: idSchema,
   title: z.string().trim().min(1, 'Введите название').max(160, 'Название слишком длинное'),
   category: nullableString,
+  startDate: dateSchema.nullable(),
+  endDate: dateSchema.nullable(),
+  isNda: z.boolean(),
   description: nullableString,
   imageUrl: nullableString,
   url: nullableString,
@@ -185,6 +202,9 @@ export const profilePortfolioItemSchema = z.object({
 const profilePortfolioPayloadBaseSchema = z.object({
   title: z.string().trim().min(1, 'Введите название').max(160, 'Название слишком длинное'),
   category: optionalNullableText(80, 'Название слишком длинное'),
+  startDate: dateSchema.nullable().optional(),
+  endDate: dateSchema.nullable().optional(),
+  isNda: z.boolean().optional(),
   description: z.string().max(4000, 'Описание слишком длинное').nullable().optional(),
   imageUrl: optionalNullableText(2000, 'Ссылка слишком длинная'),
   url: optionalNullableText(1000, 'Ссылка слишком длинная'),
@@ -621,6 +641,8 @@ export type ProjectPayload = z.infer<typeof projectPayloadSchema>
 export type ProjectUpdate = z.infer<typeof projectUpdateSchema>
 export type Task = z.infer<typeof taskSchema>
 export type TaskStatus = z.infer<typeof taskStatusSchema>
+export type TaskStatusTone = z.infer<typeof taskStatusToneSchema>
+export type TaskStatusConfig = z.infer<typeof taskStatusConfigSchema>
 export type TaskPayload = z.infer<typeof taskPayloadSchema>
 export type TaskUpdate = z.infer<typeof taskUpdateSchema>
 export type TaskTimeEntry = z.infer<typeof taskTimeEntrySchema>

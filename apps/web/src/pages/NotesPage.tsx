@@ -700,7 +700,7 @@ export const NotesPage = () => {
         title="Заметки"
         actions={
           <Button loading={createNote.isPending} onClick={() => createNote.mutate()}>
-            <Plus className="mr-2 h-4 w-4" />
+            <Plus className="size-4" />
             Новая заметка
           </Button>
         }
@@ -835,7 +835,7 @@ export const NotesPage = () => {
             <SheetTitle>Редактировать заметку</SheetTitle>
           </SheetHeader>
           {sheetNote ? (
-            <div className="space-y-4 px-4 pb-6">
+            <div className="space-y-4 px-4">
               <button
                 type="button"
                 onClick={() => setPinnedDraft((value) => !value)}

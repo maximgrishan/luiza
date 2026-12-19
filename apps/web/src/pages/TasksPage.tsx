@@ -1,6 +1,18 @@
 import { zodResolver } from '@hookform/resolvers/zod'
-import type { ActiveTimerInfo, PaymentType, Project, Task, TaskPaymentStatus, TaskStatus, TaskTimeEntry, TaskUpdate } from '@luiza/shared'
-import { formatTaskCode, plainTextFromHtml, taskPayloadSchema } from '@luiza/shared'
+import type {
+  ActiveTimerInfo,
+  PaymentType,
+  ProfileBundle,
+  Project,
+  Task,
+  TaskPaymentStatus,
+  TaskStatus,
+  TaskStatusConfig,
+  TaskStatusTone,
+  TaskTimeEntry,
+  TaskUpdate,
+} from '@luiza/shared'
+import { DEFAULT_TASK_STATUSES, formatTaskCode, plainTextFromHtml, taskPayloadSchema } from '@luiza/shared'
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { differenceInCalendarDays } from 'date-fns'
 import {
@@ -17,20 +29,22 @@ import {
   Copy,
   CornerDownRight,
   FolderKanban,
+  GripVertical,
   Pause,
   Pencil,
   Play,
   Plus,
+  SlidersHorizontal,
   Timer,
   Trash2,
   Wallet,
 } from 'lucide-react'
-import { Fragment, useEffect, useMemo, useState } from 'react'
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
 import { Controller, useForm, useWatch } from 'react-hook-form'
 import { useSearchParams } from 'react-router-dom'
 import { z } from 'zod'
 import { DateTimePicker, SearchableSelect, Select } from '../components/form-controls'
-import { PropertyRow } from '../components/property-row'
+import { PropertyRow, sheetFooterClass } from '../components/property-row'
 import { InlineEstimatePopover, InlineStatusSelect, type StatusOption } from '../components/inline-controls'
 import { RichTextEditor } from '../components/rich-text-editor'
 import {
@@ -73,7 +87,6 @@ import {
   getCurrencySymbol,
   paymentTypeLabel,
   taskPaymentStatusLabel,
-  taskStatusLabel,
 } from '../lib/labels'
 import { cn, formatTaskDateRange, getTaskGroupLabel, groupBy, toIsoDateTime } from '../lib/utils'
 
@@ -108,7 +121,7 @@ const taskFormSchema = z
     currency: z.string().min(1),
     paymentAmount: z.number().nonnegative('Сумма не может быть отрицательной'),
     hourlyRate: z.number().nonnegative('Ставка не может быть отрицательной').nullable(),
-    status: z.enum(['todo', 'in_progress', 'done', 'cancelled']),
+    status: z.string().trim().min(1, 'Выберите статус').max(60),
   })
   .superRefine((value, ctx) => {
     if (value.startAt && value.endAt && new Date(value.endAt).getTime() < new Date(value.startAt).getTime()) {
@@ -158,21 +171,189 @@ const formatDaySpan = (startAt: string, endAt: string) => {
   return `${days} ${word}`
 }
 
-const taskStatusTone: Record<TaskStatus, 'gray' | 'yellow' | 'green' | 'red'> = {
-  todo: 'gray',
-  in_progress: 'yellow',
-  done: 'green',
-  cancelled: 'red',
-}
+const statusToneSelectOptions: { value: TaskStatusTone; label: string; icon: React.ReactNode }[] = [
+  { value: 'gray', label: 'Серый', icon: <span className="inline-block size-3 shrink-0 rounded-full bg-muted-foreground/50" /> },
+  { value: 'yellow', label: 'Жёлтый', icon: <span className="inline-block size-3 shrink-0 rounded-full bg-chart-4" /> },
+  { value: 'orange', label: 'Оранжевый', icon: <span className="inline-block size-3 shrink-0 rounded-full bg-orange-500" /> },
+  { value: 'red', label: 'Красный', icon: <span className="inline-block size-3 shrink-0 rounded-full bg-destructive" /> },
+  { value: 'pink', label: 'Розовый', icon: <span className="inline-block size-3 shrink-0 rounded-full bg-pink-500" /> },
+  { value: 'purple', label: 'Фиолетовый', icon: <span className="inline-block size-3 shrink-0 rounded-full bg-purple-500" /> },
+  { value: 'blue', label: 'Синий', icon: <span className="inline-block size-3 shrink-0 rounded-full bg-chart-3" /> },
+  { value: 'cyan', label: 'Бирюзовый', icon: <span className="inline-block size-3 shrink-0 rounded-full bg-cyan-500" /> },
+  { value: 'green', label: 'Зелёный', icon: <span className="inline-block size-3 shrink-0 rounded-full bg-chart-2" /> },
+]
 
-const taskStatusOptions: StatusOption<TaskStatus>[] = (Object.keys(taskStatusLabel) as TaskStatus[]).map((status) => ({
-  value: status,
-  label: taskStatusLabel[status],
-  tone: taskStatusTone[status],
-}))
+const TaskStatusesSheetForm = ({
+  statuses,
+  onSave,
+}: {
+  statuses: TaskStatusConfig[]
+  onSave: (next: TaskStatusConfig[]) => Promise<void>
+}) => {
+  const [items, setItems] = useState<TaskStatusConfig[]>(statuses)
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const dragIdRef = useRef<string | null>(null)
+  const [dragOverId, setDragOverId] = useState<string | null>(null)
+
+  const reorderItems = (fromId: string, toId: string) => {
+    if (fromId === toId) return
+    setItems((current) => {
+      const fromIdx = current.findIndex((row) => row.id === fromId)
+      const toIdx = current.findIndex((row) => row.id === toId)
+      if (fromIdx === -1 || toIdx === -1) return current
+      const next = [...current]
+      const [moved] = next.splice(fromIdx, 1)
+      next.splice(toIdx, 0, moved)
+      return next
+    })
+  }
+
+  const handleSave = async () => {
+    const cleaned = items
+      .map((item) => ({
+        id: item.id,
+        label: item.label.trim(),
+        tone: item.tone,
+      }))
+      .filter((item) => item.label.length > 0)
+
+    if (cleaned.length === 0) {
+      setError('Должен остаться хотя бы один статус')
+      return
+    }
+    setError(null)
+    setSaving(true)
+    try {
+      await onSave(cleaned)
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return (
+    <form
+      noValidate
+      className="space-y-4"
+      onSubmit={(event) => {
+        event.preventDefault()
+        void handleSave()
+      }}
+    >
+      <div className="flex items-center justify-between">
+        <span className="text-xs text-muted-foreground">Доступные статусы задач</span>
+        <button
+          type="button"
+          onClick={() =>
+            setItems((current) => [
+              ...current,
+              { id: `custom_${crypto.randomUUID().slice(0, 8)}`, label: '', tone: 'blue' },
+            ])
+          }
+          className="text-xs font-medium text-primary hover:text-primary/80"
+        >
+          + Добавить статус
+        </button>
+      </div>
+
+      <div className="space-y-2">
+        {items.map((item) => {
+          const isSystemDone = item.id === 'done'
+          return (
+            <div
+              key={item.id}
+              draggable
+              onDragStart={(event) => {
+                if ((event.target as HTMLElement).closest('input, button')) {
+                  event.preventDefault()
+                  return
+                }
+                dragIdRef.current = item.id
+                event.dataTransfer.effectAllowed = 'move'
+                event.dataTransfer.setData('text/plain', item.id)
+              }}
+              onDragOver={(event) => {
+                if (!dragIdRef.current || dragIdRef.current === item.id) return
+                event.preventDefault()
+                if (dragOverId !== item.id) setDragOverId(item.id)
+              }}
+              onDragLeave={() => {
+                setDragOverId((current) => (current === item.id ? null : current))
+              }}
+              onDrop={(event) => {
+                event.preventDefault()
+                const fromId = dragIdRef.current
+                dragIdRef.current = null
+                setDragOverId(null)
+                if (fromId && fromId !== item.id) reorderItems(fromId, item.id)
+              }}
+              onDragEnd={() => {
+                dragIdRef.current = null
+                setDragOverId(null)
+              }}
+              className={cn(
+                'flex items-center gap-2 rounded-md transition-colors',
+                dragOverId === item.id && 'ring-2 ring-foreground/20',
+              )}
+            >
+              <span
+                title="Перетащить для изменения порядка"
+                className="flex size-6 shrink-0 cursor-grab items-center justify-center text-muted-foreground/60 hover:text-foreground active:cursor-grabbing"
+              >
+                <GripVertical className="size-4" />
+              </span>
+              <Input
+                value={item.label}
+                placeholder="Название статуса"
+                className="h-8 flex-1 text-sm"
+                onChange={(event) =>
+                  setItems((current) =>
+                    current.map((row) => (row.id === item.id ? { ...row, label: event.target.value } : row)),
+                  )
+                }
+              />
+              <div className="w-36 shrink-0 [&_button]:w-full">
+                <Select
+                  value={item.tone}
+                  onChange={(nextTone) =>
+                    setItems((current) =>
+                      current.map((row) =>
+                        row.id === item.id ? { ...row, tone: nextTone as TaskStatusTone } : row,
+                      ),
+                    )
+                  }
+                  options={statusToneSelectOptions}
+                />
+              </div>
+              <button
+                type="button"
+                disabled={isSystemDone || items.length <= 1}
+                title={isSystemDone ? 'Системный статус «Готово» нельзя удалить' : 'Удалить статус'}
+                onClick={() => setItems((current) => current.filter((row) => row.id !== item.id))}
+                className="flex size-8 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:pointer-events-none disabled:opacity-30"
+              >
+                <Trash2 className="size-3.5" />
+              </button>
+            </div>
+          )
+        })}
+      </div>
+
+      {error ? <p className="text-xs text-destructive">{error}</p> : null}
+
+      <div className={sheetFooterClass}>
+        <div />
+        <Button type="submit" loading={saving}>
+          Сохранить
+        </Button>
+      </div>
+    </form>
+  )
+}
 
 const TaskForm = ({
   projects,
+  statusOptions,
   task,
   defaultParentTaskId,
   subtasks,
@@ -190,6 +371,7 @@ const TaskForm = ({
   onSyncTrackedSeconds,
 }: {
   projects: Project[]
+  statusOptions: StatusOption<TaskStatus>[]
   task: Task | null
   defaultParentTaskId: string | null
   subtasks: Task[]
@@ -431,7 +613,7 @@ const TaskForm = ({
                     onStatusChange?.(nextStatus)
                   }
                 }}
-                options={taskStatusOptions}
+                options={statusOptions}
               />
             )}
           />
@@ -623,7 +805,7 @@ const TaskForm = ({
 
       {task && onSyncTrackedSeconds ? <TaskTimeSection task={task} onSyncTrackedSeconds={onSyncTrackedSeconds} /> : null}
 
-      <div className="flex items-center justify-between border-t border-border pt-3">
+      <div className={sheetFooterClass}>
         <div>
           {onDelete ? (
             <Button
@@ -768,6 +950,7 @@ const TaskTable = ({
   tasks,
   subtasksByParentId,
   projectMap,
+  statusOptions,
   onToggle,
   onStatusChange,
   onPaymentStatusChange,
@@ -781,6 +964,7 @@ const TaskTable = ({
   tasks: Task[]
   subtasksByParentId: Map<string, Task[]>
   projectMap: Map<string, Project>
+  statusOptions: StatusOption<TaskStatus>[]
   onToggle: (task: Task) => void
   onStatusChange: (taskId: string, nextStatus: TaskStatus) => void
   onPaymentStatusChange: (taskId: string, nextPaymentStatus: TaskPaymentStatus) => void
@@ -863,7 +1047,7 @@ const TaskTable = ({
         <div>
           <InlineStatusSelect
             value={task.status}
-            options={taskStatusOptions}
+            options={statusOptions}
             onChange={(nextStatus) => onStatusChange(task.id, nextStatus)}
           />
         </div>
@@ -934,13 +1118,42 @@ const TaskTable = ({
 export const TasksPage = () => {
   const queryClient = useQueryClient()
   const [searchParams, setSearchParams] = useSearchParams()
-  const [statusTab, setStatusTab] = useState<'all' | 'active' | 'done'>('all')
+  const [statusTab, setStatusTab] = useState<string>('all')
+  const [statusesSheetOpen, setStatusesSheetOpen] = useState(false)
   const [sheetTaskId, setSheetTaskId] = useState<string | null>(null)
   const [newSubtaskParentId, setNewSubtaskParentId] = useState<string | null>(null)
   const [isSheetOpen, setIsSheetOpen] = useState(false)
   const [pendingDelete, setPendingDelete] = useState<{ id: string; hasSubtasks?: boolean } | null>(null)
 
   const projectId = searchParams.get('projectId') ?? ''
+
+  const profileQuery = useQuery({
+    queryKey: ['profile'],
+    queryFn: api.getProfile,
+  })
+
+  const taskStatuses = useMemo<TaskStatusConfig[]>(() => {
+    const raw = profileQuery.data?.profile?.taskStatuses
+    return raw && raw.length > 0 ? raw : DEFAULT_TASK_STATUSES
+  }, [profileQuery.data?.profile?.taskStatuses])
+
+  const statusOptions = useMemo<StatusOption<TaskStatus>[]>(
+    () =>
+      taskStatuses.map((s) => ({
+        value: s.id,
+        label: s.label,
+        tone: s.tone,
+      })),
+    [taskStatuses],
+  )
+
+  const updateTaskStatuses = useMutation({
+    mutationFn: (nextStatuses: TaskStatusConfig[]) => api.updateProfile({ taskStatuses: nextStatuses }),
+    onSuccess: ({ profile }) => {
+      queryClient.setQueryData<ProfileBundle>(['profile'], (old) => (old ? { ...old, profile } : old))
+      setStatusesSheetOpen(false)
+    },
+  })
 
   const projectsQuery = useQuery({
     queryKey: ['projects', false],
@@ -1238,16 +1451,19 @@ export const TasksPage = () => {
     }
 
     const filteredRoots = roots.filter((task) => {
-      if (statusTab === 'active') return task.status === 'in_progress'
-      if (statusTab === 'done') return task.status === 'done'
-      return true
+      if (statusTab === 'all') return true
+      return task.status === statusTab
     })
 
     return { rootTasks: filteredRoots, subtasksByParentId: byParent }
   }, [allTasks, statusTab])
 
-  const groupedTasks = groupBy(rootTasks, (task) => getTaskGroupLabel(task.startAt))
-  const groups = ['Без срока', 'Сегодня', 'Завтра', 'На этой неделе', 'Позже', 'Просрочено'].filter(
+  const groupedTasks = groupBy(rootTasks, (task) => {
+    if (task.status === 'done') return 'Выполнено'
+    if (task.status === 'review') return 'На проверке'
+    return getTaskGroupLabel(task.startAt)
+  })
+  const groups = ['Без срока', 'Сегодня', 'Завтра', 'На этой неделе', 'Позже', 'Просрочено', 'На проверке', 'Выполнено'].filter(
     (group) => groupedTasks[group]?.length,
   )
 
@@ -1258,11 +1474,14 @@ export const TasksPage = () => {
       <PageHeader
         title="Задачи"
         tabs={
-          <Tabs value={statusTab} onValueChange={(value) => setStatusTab(value as 'all' | 'active' | 'done')}>
+          <Tabs value={statusTab} onValueChange={(value) => setStatusTab(value)}>
             <TabsList>
               <TabsTrigger value="all">Все</TabsTrigger>
-              <TabsTrigger value="active">В работе</TabsTrigger>
-              <TabsTrigger value="done">Готово</TabsTrigger>
+              {taskStatuses.map((s) => (
+                <TabsTrigger key={s.id} value={s.id}>
+                  {s.label}
+                </TabsTrigger>
+              ))}
             </TabsList>
           </Tabs>
         }
@@ -1280,6 +1499,10 @@ export const TasksPage = () => {
                 Сбросить проект
               </Button>
             ) : null}
+            <Button variant="secondary" onClick={() => setStatusesSheetOpen(true)}>
+              <SlidersHorizontal className="size-4" />
+              Статусы
+            </Button>
             <Button
               onClick={() => {
                 setSheetTaskId(null)
@@ -1288,7 +1511,7 @@ export const TasksPage = () => {
               }}
               disabled={projects.length === 0}
             >
-              <Plus className="mr-2 h-4 w-4" />
+              <Plus className="size-4" />
               Новая задача
             </Button>
           </div>
@@ -1324,6 +1547,7 @@ export const TasksPage = () => {
                 tasks={groupedTasks[group] ?? []}
                 subtasksByParentId={subtasksByParentId}
                 projectMap={projectMap}
+                statusOptions={statusOptions}
                 onToggle={(task) => {
                   patchTask.mutate({
                     taskId: task.id,
@@ -1407,10 +1631,11 @@ export const TasksPage = () => {
                   : 'Новая задача'}
             </SheetTitle>
           </SheetHeader>
-          <div className="px-4 pb-6">
+          <div className="px-4">
             <TaskForm
               key={sheetTask?.id ?? (newSubtaskParentId ? `sub-${newSubtaskParentId}` : 'new')}
               projects={projects}
+              statusOptions={statusOptions}
               task={sheetTask}
               defaultParentTaskId={newSubtaskParentId}
               subtasks={sheetSubtasks}
@@ -1482,6 +1707,23 @@ export const TasksPage = () => {
                     }
                   : undefined
               }
+            />
+          </div>
+        </SheetContent>
+      </Sheet>
+
+      <Sheet open={statusesSheetOpen} onOpenChange={setStatusesSheetOpen}>
+        <SheetContent className="overflow-y-auto sm:max-w-lg">
+          <SheetHeader>
+            <SheetTitle>Статусы задач</SheetTitle>
+          </SheetHeader>
+          <div className="px-4">
+            <TaskStatusesSheetForm
+              key={statusesSheetOpen ? JSON.stringify(taskStatuses) : 'closed'}
+              statuses={taskStatuses}
+              onSave={async (next) => {
+                await updateTaskStatuses.mutateAsync(next)
+              }}
             />
           </div>
         </SheetContent>

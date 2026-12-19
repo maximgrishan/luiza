@@ -242,7 +242,7 @@ export const TaskSubtasksSection = ({
                 </div>
               ))
             : subtasks.map((subtask) => (
-                <div key={subtask.id} className="group flex min-h-8 items-center gap-2.5 rounded-md py-1 pr-1.5 pl-6 text-sm hover:bg-muted/40">
+                <div key={subtask.id} className="group flex min-h-8 items-center gap-2.5 rounded-md px-1.5 py-1 text-sm hover:bg-muted/40">
                   <button
                     type="button"
                     onClick={() => onToggleSubtask?.(subtask)}
@@ -276,7 +276,7 @@ export const TaskSubtasksSection = ({
                 </div>
               ))}
 
-          <div className="flex items-center gap-2.5 px-1.5 py-1">
+          <div className="flex h-8 items-center gap-2.5 px-1.5">
             <PlusCircle className="size-4 shrink-0 text-muted-foreground/70" />
             <input
               type="text"
@@ -291,11 +291,16 @@ export const TaskSubtasksSection = ({
               placeholder="Новая подзадача…"
               className="w-full bg-transparent text-sm outline-none placeholder:text-muted-foreground/70"
             />
-            {newTitle.trim() ? (
-              <Button type="button" variant="secondary" size="xs" loading={isAdding} onClick={() => void submitNew()}>
-                Добавить
-              </Button>
-            ) : null}
+            <Button
+              type="button"
+              variant="secondary"
+              size="xs"
+              loading={isAdding}
+              onClick={() => void submitNew()}
+              className={cn(!newTitle.trim() && 'pointer-events-none invisible')}
+            >
+              Добавить
+            </Button>
           </div>
         </div>
       ) : null}

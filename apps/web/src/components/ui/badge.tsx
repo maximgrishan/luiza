@@ -18,6 +18,10 @@ const badgeVariants = cva(
         warning:
           "bg-chart-4/35 text-[color-mix(in_oklch,var(--chart-5)_48%,black)] dark:text-chart-4",
         info: "bg-chart-3/12 text-chart-3",
+        orange: "bg-orange-500/15 text-orange-700 dark:text-orange-400",
+        purple: "bg-purple-500/15 text-purple-700 dark:text-purple-400",
+        pink: "bg-pink-500/15 text-pink-700 dark:text-pink-400",
+        cyan: "bg-cyan-500/15 text-cyan-700 dark:text-cyan-400",
         outline:
           "border-border text-foreground [a&]:hover:bg-accent [a&]:hover:text-accent-foreground",
         ghost: "[a&]:hover:bg-accent [a&]:hover:text-accent-foreground",

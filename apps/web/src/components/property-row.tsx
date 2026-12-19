@@ -39,4 +39,5 @@ export const PropertyRow = ({
 export const sheetTitleClass =
   'w-full border-0 bg-transparent px-0 text-2xl font-semibold tracking-tight outline-none placeholder:text-muted-foreground/70'
 
-export const sheetFooterClass = 'flex items-center justify-between border-t border-border pt-3'
+export const sheetFooterClass =
+  'sticky bottom-0 z-10 -mx-4 flex items-center justify-between border-t border-border bg-background px-4 py-3'

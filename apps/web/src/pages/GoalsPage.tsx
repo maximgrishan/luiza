@@ -743,7 +743,7 @@ export const GoalsPage = () => {
               setIsGoalSheetOpen(true)
             }}
           >
-            <Plus className="mr-2 h-4 w-4" />
+            <Plus className="size-4" />
             Новая цель
           </Button>
         }
@@ -1217,7 +1217,7 @@ export const GoalsPage = () => {
           <SheetHeader>
             <SheetTitle>{goalSheet ? 'Редактировать цель' : 'Новая цель'}</SheetTitle>
           </SheetHeader>
-          <div className="px-4 pb-4">
+          <div className="px-4">
         <GoalForm
           goal={goalSheet}
           onSubmit={async (values) => {
@@ -1254,7 +1254,7 @@ export const GoalsPage = () => {
                   : 'Новый шаг'}
             </SheetTitle>
           </SheetHeader>
-          <div className="px-4 pb-4">
+          <div className="px-4">
         <GoalStepForm
           key={`${stepSheet?.id ?? 'new'}-${stepParentId ?? 'root'}`}
           step={stepSheet}

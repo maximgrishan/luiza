@@ -1,4 +1,4 @@
-import type { GoalStatus, PaymentType, ProjectStatus, ScheduleStatus, TaskPaymentStatus, TaskStatus } from '@luiza/shared'
+import type { GoalStatus, PaymentType, ProjectStatus, ScheduleStatus, TaskPaymentStatus } from '@luiza/shared'
 
 export const projectStatusLabel: Record<ProjectStatus, string> = {
   active: 'Активный',
@@ -7,9 +7,10 @@ export const projectStatusLabel: Record<ProjectStatus, string> = {
   archived: 'В архиве',
 }
 
-export const taskStatusLabel: Record<TaskStatus, string> = {
+export const taskStatusLabel: Record<string, string> = {
   todo: 'К выполнению',
   in_progress: 'В работе',
+  review: 'На проверке',
   done: 'Готово',
   cancelled: 'Отменена',
 }

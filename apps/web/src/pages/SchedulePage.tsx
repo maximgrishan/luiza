@@ -132,7 +132,7 @@ type ScheduleEntryFormValues = z.infer<typeof scheduleEntryFormSchema>
 export const SchedulePage = () => {
   const queryClient = useQueryClient()
   const [searchParams, setSearchParams] = useSearchParams()
-  const [mode, setMode] = useState<ViewMode>('week')
+  const [mode, setMode] = useState<ViewMode>('day')
   const [anchorDate, setAnchorDate] = useState(new Date())
   const [sheetEntry, setSheetEntry] = useState<ScheduleEntry | null>(null)
   const [sheetFormKey, setSheetFormKey] = useState<string | null>(null)
@@ -610,7 +610,7 @@ export const SchedulePage = () => {
                 setIsSheetOpen(true)
               }}
             >
-              <Plus className="mr-2 h-4 w-4" />
+              <Plus className="size-4" />
               Новая запись
             </Button>
           </div>
@@ -681,8 +681,8 @@ export const SchedulePage = () => {
               title={
                 <span className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[14px] sm:text-base">
                   <span className="inline-flex items-center gap-2 whitespace-nowrap">
-                    {isCurrentDay ? <span className="size-2 shrink-0 rounded-full bg-chart-3" /> : null}
-                    <span className={cn(isPastDay && 'text-muted-foreground', !isPastDay && !isCurrentDay && !hasEntries && 'text-muted-foreground')}>
+                    {isCurrentDay ? <span className="size-2 shrink-0 translate-y-[1px] rounded-full bg-chart-3" /> : null}
+                    <span className={cn('leading-none', isPastDay && 'text-muted-foreground', !isPastDay && !isCurrentDay && !hasEntries && 'text-muted-foreground')}>
                       {day.label}
                     </span>
                   </span>
@@ -881,7 +881,7 @@ export const SchedulePage = () => {
           <SheetHeader>
             <SheetTitle>{sheetEntry?.id ? 'Редактировать запись' : 'Новая запись'}</SheetTitle>
           </SheetHeader>
-          <div className="px-4 pb-4">
+          <div className="px-4">
         <ScheduleEntryForm
           key={sheetFormKey ?? (sheetEntry?.id || (sheetEntry ? `new-${sheetEntry.entryDate}` : 'new'))}
           entry={
@@ -1042,19 +1042,21 @@ const ScheduleEntryForm = ({
         ),
       )}
     >
-      {entry?.id && !isPendingCreate ? (
-        <TaskTopActionBar
-          task={entry}
-          isDone={selectedStatus === 'done'}
-          onToggleDone={() =>
-            toggleScheduleDone.mutate({
-              entryId: entry.id,
-              status: selectedStatus === 'done' ? 'not_started' : 'done',
-            })
-          }
-          onStartTimer={() => onStartScheduleTimer(entry.id)}
-          onStopTimer={() => onStopScheduleTimer(entry.id)}
-        />
+      {entry?.id ? (
+        <div className={cn(isPendingCreate && 'pointer-events-none opacity-60')}>
+          <TaskTopActionBar
+            task={entry}
+            isDone={selectedStatus === 'done'}
+            onToggleDone={() =>
+              toggleScheduleDone.mutate({
+                entryId: entry.id,
+                status: selectedStatus === 'done' ? 'not_started' : 'done',
+              })
+            }
+            onStartTimer={() => onStartScheduleTimer(entry.id)}
+            onStopTimer={() => onStopScheduleTimer(entry.id)}
+          />
+        </div>
       ) : null}
       <div>
         <input className={sheetTitleClass} placeholder="Название записи" {...register('content')} />
@@ -1170,19 +1172,31 @@ const ScheduleEntryForm = ({
           </div>
         )}
       />
-      {entry?.id && !isPendingCreate ? (
-        <ScheduleTimeSection
-          entry={entry}
-          onSyncTrackedSeconds={(exactTrackedSeconds) => {
-            patchSchedule((items) =>
-              items.map((item) => (item.id === entry.id ? { ...item, trackedSeconds: exactTrackedSeconds } : item)),
-            )
-            if (entry.taskId) {
-              void queryClient.invalidateQueries({ queryKey: ['tasks'] })
-              void queryClient.invalidateQueries({ queryKey: ['task-time-entries', entry.taskId] })
-            }
-          }}
-        />
+      {entry?.id ? (
+        isPendingCreate ? (
+          <div className="pointer-events-none border-t border-border pt-3 opacity-60">
+            <div className="flex items-center justify-between py-1">
+              <div className="flex items-center gap-2 text-left text-sm font-medium text-foreground">
+                <span>Время</span>
+                <span className="text-xs font-normal tabular-nums text-muted-foreground">0 сек</span>
+              </div>
+              <span className="text-xs font-medium text-muted-foreground">Добавить</span>
+            </div>
+          </div>
+        ) : (
+          <ScheduleTimeSection
+            entry={entry}
+            onSyncTrackedSeconds={(exactTrackedSeconds) => {
+              patchSchedule((items) =>
+                items.map((item) => (item.id === entry.id ? { ...item, trackedSeconds: exactTrackedSeconds } : item)),
+              )
+              if (entry.taskId) {
+                void queryClient.invalidateQueries({ queryKey: ['tasks'] })
+                void queryClient.invalidateQueries({ queryKey: ['task-time-entries', entry.taskId] })
+              }
+            }}
+          />
+        )
       ) : null}
       <div className={sheetFooterClass}>
         <div className="flex items-center gap-2">

@@ -7,6 +7,7 @@ import {
   Calendar,
   ChevronsUpDown,
   Clock3,
+  FileText,
   Folder,
   FolderKanban,
   Hash,
@@ -16,7 +17,6 @@ import {
   MoreHorizontal,
   Plus,
   Settings,
-  StickyNote,
   Target,
   User,
   X,
@@ -40,7 +40,7 @@ const navigation: { to: string; label: string; icon: LucideIcon }[] = [
   { to: '/tasks', label: 'Задачи', icon: ListTodo },
   { to: '/schedule', label: 'Расписание', icon: Calendar },
   { to: '/goals', label: 'Цели', icon: Target },
-  { to: '/notes', label: 'Заметки', icon: StickyNote },
+  { to: '/notes', label: 'Заметки', icon: FileText },
   { to: '/projects', label: 'Все проекты', icon: FolderKanban },
   { to: '/archive', label: 'Архивные', icon: Archive },
 ]
@@ -56,6 +56,10 @@ const badgeVariant = {
   yellow: 'warning',
   red: 'destructive',
   blue: 'info',
+  orange: 'orange',
+  purple: 'purple',
+  pink: 'pink',
+  cyan: 'cyan',
 } as const
 
 export const LuizaLogo = ({ className = 'size-8' }: { className?: string }) => (
@@ -303,9 +307,9 @@ export const SectionGroup = ({
   className?: string
 }) => (
   <Card className={cn('gap-0 py-0', className)}>
-    <CardHeader className="border-b px-4 py-3 sm:px-6 sm:py-4">
-      <CardTitle>{title}</CardTitle>
-      {action ? <CardAction>{action}</CardAction> : null}
+    <CardHeader className="flex min-h-12 flex-row items-center justify-between gap-3 border-b px-4 py-2.5 sm:min-h-[54px] sm:px-6 sm:py-3">
+      <CardTitle className="flex items-center gap-2">{title}</CardTitle>
+      {action ? <CardAction className="self-center">{action}</CardAction> : null}
     </CardHeader>
     <CardContent className="px-0">{children}</CardContent>
   </Card>
@@ -324,7 +328,7 @@ export const StatusBadge = ({
   tone,
 }: {
   label: string
-  tone?: 'green' | 'gray' | 'yellow' | 'red' | 'blue'
+  tone?: keyof typeof badgeVariant
 }) => <Badge variant={badgeVariant[tone ?? 'gray']}>{label}</Badge>
 
 export const ProjectDot = ({ color }: { color: string }) => (

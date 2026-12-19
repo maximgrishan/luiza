@@ -338,7 +338,7 @@ export const ProjectsPage = () => {
               setIsSheetOpen(true)
             }}
           >
-            <Plus className="mr-2 h-4 w-4" />
+            <Plus className="size-4" />
             Новый проект
           </Button>
         }
@@ -422,7 +422,7 @@ export const ProjectsPage = () => {
           <SheetHeader>
             <SheetTitle>{sheetProject ? 'Редактировать проект' : 'Новый проект'}</SheetTitle>
           </SheetHeader>
-          <div className="px-4 pb-4">
+          <div className="px-4">
         <ProjectForm
           project={sheetProject}
           onSubmit={async (values) => {

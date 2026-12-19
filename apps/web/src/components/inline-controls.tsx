@@ -1,3 +1,4 @@
+import type { TaskStatusTone } from '@luiza/shared'
 import { useState } from 'react'
 import { Button, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, Input, Popover, PopoverContent, PopoverTrigger, StatusBadge } from './ui'
 import { cn } from '../lib/utils'
@@ -5,7 +6,7 @@ import { cn } from '../lib/utils'
 export type StatusOption<T extends string> = {
   value: T
   label: string
-  tone: 'gray' | 'yellow' | 'green' | 'red' | 'blue'
+  tone: TaskStatusTone
 }
 
 export function InlineStatusSelect<T extends string>({

@@ -37,6 +37,7 @@ import {
   Languages,
   Link2,
   LoaderCircle,
+  Lock,
   Mail,
   MapPin,
   Pencil,
@@ -166,6 +167,20 @@ const formatExperiencePeriod = (exp: Pick<ProfileExperience, 'startMonth' | 'end
   const startLabel = formatYearMonth(exp.startMonth)
   if (exp.isCurrent || !exp.endMonth) return `${startLabel} – сейчас`
   return `${startLabel} – ${formatYearMonth(exp.endMonth)}`
+}
+
+const formatPortfolioPeriod = (startDate?: string | null, endDate?: string | null) => {
+  if (!startDate && !endDate) return null
+  const fmt = (value: string) => {
+    const parsed = parseISO(value)
+    return Number.isNaN(parsed.getTime()) ? value : formatRuDate(parsed, 'MMM yyyy')
+  }
+  if (startDate && endDate) {
+    const s = fmt(startDate)
+    const e = fmt(endDate)
+    return s === e ? s : `${s} – ${e}`
+  }
+  return startDate ? fmt(startDate) : fmt(endDate!)
 }
 
 const getCurrentYearMonth = () => {
@@ -435,14 +450,18 @@ const CopyActionButton = ({
       type="button"
       variant={variant}
       size={size}
-      className={cn('gap-1.5', className)}
+      className={className}
       title={copied ? 'Скопировано' : label ? label : 'Скопировать'}
       onClick={(event) => {
         event.stopPropagation()
         void copy(text, 'btn')
       }}
     >
-      {copied ? <Check className="size-3.5 text-chart-2" /> : <Copy className="size-3.5" />}
+      {copied ? (
+        <Check className={cn(size === 'default' ? 'size-4' : 'size-3.5', 'text-chart-2')} />
+      ) : (
+        <Copy className={size === 'default' ? 'size-4' : 'size-3.5'} />
+      )}
       {label ? <span>{copied ? 'Скопировано' : label}</span> : null}
     </Button>
   )
@@ -578,17 +597,19 @@ const StackMultiSelect = ({
     >
       <PopoverTrigger asChild>
         {triggerVariant === 'button' ? (
-          <Button type="button" variant="secondary" size="sm" className="gap-1.5">
-            <Plus className="size-3.5" />
-            <span>{placeholder}</span>
-          </Button>
+          <button
+            type="button"
+            className="text-xs font-medium text-primary hover:text-primary/80"
+          >
+            + {placeholder}
+          </button>
         ) : (
           <button
             type="button"
-            className="inline-flex h-8 w-full items-center justify-between gap-2 rounded-md px-2 text-left text-sm transition-colors hover:bg-muted/50"
+            className="inline-flex h-8 w-auto max-w-full items-center gap-1.5 rounded-md px-1.5 text-left text-sm transition-colors hover:bg-muted/50"
           >
             <span className={cn('truncate', value.length === 0 && 'text-muted-foreground')}>
-              {value.length > 0 ? value.join(', ') : placeholder}
+              {value.length > 0 ? `Выбрано: ${value.length}` : placeholder}
             </span>
             <ChevronDown className="size-3.5 shrink-0 text-muted-foreground" />
           </button>
@@ -709,7 +730,7 @@ const CategorySelect = ({
       <PopoverTrigger asChild>
         <button
           type="button"
-          className="inline-flex h-8 w-full items-center justify-between gap-2 rounded-md px-2 text-left text-sm transition-colors hover:bg-muted/50"
+          className="inline-flex h-8 w-auto max-w-full items-center gap-1.5 rounded-md px-1.5 text-left text-sm transition-colors hover:bg-muted/50"
         >
           <span className={cn('truncate', !value && 'text-muted-foreground')}>{value || placeholder}</span>
           <ChevronDown className="size-3.5 shrink-0 text-muted-foreground" />
@@ -902,7 +923,7 @@ const ImageDropzone = ({
                     onRemove()
                   }}
                 >
-                  <Trash2 className="mr-1 size-3" />
+                  <Trash2 className="size-3" />
                   Удалить
                 </Button>
               </div>
@@ -958,7 +979,7 @@ const ImageDropzone = ({
             }
           }}
           className={cn(
-            'flex aspect-[16/9] w-full cursor-pointer flex-col items-center justify-center gap-1.5 rounded-xl border border-dashed border-border bg-muted/20 text-xs text-muted-foreground transition-colors hover:bg-muted/35 hover:text-foreground',
+            'flex aspect-[16/10] w-full cursor-pointer flex-col items-center justify-center gap-1.5 rounded-xl border border-dashed border-border bg-muted/20 text-xs text-muted-foreground transition-colors hover:bg-muted/35 hover:text-foreground',
             dragging && 'border-foreground/40 bg-muted/45 text-foreground',
           )}
         >
@@ -1433,12 +1454,25 @@ const ExperienceSheetForm = ({
   )
 }
 
-const portfolioFormSchema = z.object({
-  title: z.string().trim().min(1, 'Введите название').max(160, 'Название слишком длинное'),
-  category: z.string().max(80, 'Название слишком длинное'),
-  url: z.string().max(1000, 'Ссылка слишком длинная'),
-  description: z.string().max(4000, 'Описание слишком длинное'),
-})
+const portfolioFormSchema = z
+  .object({
+    title: z.string().trim().min(1, 'Введите название').max(160, 'Название слишком длинное'),
+    category: z.string().max(80, 'Название слишком длинное'),
+    startDate: z.string(),
+    endDate: z.string(),
+    isNda: z.boolean(),
+    url: z.string().max(1000, 'Ссылка слишком длинная'),
+    description: z.string().max(4000, 'Описание слишком длинное'),
+  })
+  .superRefine((value, ctx) => {
+    if (value.startDate && value.endDate && value.endDate < value.startDate) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['endDate'],
+        message: 'Дата окончания не может быть раньше даты начала',
+      })
+    }
+  })
 
 type PortfolioFormValues = z.infer<typeof portfolioFormSchema>
 
@@ -1465,6 +1499,8 @@ const PortfolioSheetForm = ({
   const {
     register,
     control,
+    watch,
+    setValue,
     handleSubmit,
     formState: { errors, isSubmitting },
   } = useForm<PortfolioFormValues>({
@@ -1473,16 +1509,24 @@ const PortfolioSheetForm = ({
       ? {
           title: item.title,
           category: item.category ?? '',
+          startDate: item.startDate ?? '',
+          endDate: item.endDate ?? '',
+          isNda: Boolean(item.isNda),
           url: item.url ?? '',
           description: toEditorHtml(item.description),
         }
       : {
           title: '',
-          category: 'Сайт',
+          category: '',
+          startDate: '',
+          endDate: '',
+          isNda: false,
           url: '',
           description: '',
         },
   })
+
+  const isNda = watch('isNda')
 
   const handleUploadFile = async (file: File) => {
     setUploadError(null)
@@ -1507,6 +1551,9 @@ const PortfolioSheetForm = ({
           profilePortfolioPayloadSchema.parse({
             title: values.title.trim(),
             category: values.category.trim() || null,
+            startDate: values.startDate.trim() || null,
+            endDate: values.endDate.trim() || null,
+            isNda: values.isNda,
             url: values.url.trim() || null,
             description: cleanEditorOutput(values.description),
             imageUrl,
@@ -1536,6 +1583,43 @@ const PortfolioSheetForm = ({
               />
             )}
           />
+        </PropertyRow>
+        <PropertyRow icon={Calendar} label="Дата" error={errors.startDate?.message ?? errors.endDate?.message}>
+          <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1">
+            <Controller
+              control={control}
+              name="startDate"
+              render={({ field }) => <DatePicker value={field.value} onChange={field.onChange} placeholder="Начало" />}
+            />
+            <span className="text-muted-foreground">–</span>
+            <Controller
+              control={control}
+              name="endDate"
+              render={({ field }) => <DatePicker value={field.value} onChange={field.onChange} placeholder="Конец" />}
+            />
+          </div>
+        </PropertyRow>
+        <PropertyRow icon={Lock} label="NDA" plain>
+          <button
+            type="button"
+            onClick={() => setValue('isNda', !isNda, { shouldDirty: true })}
+            className="inline-flex h-8 items-center gap-2 px-1.5 text-xs text-muted-foreground transition-colors hover:text-foreground"
+          >
+            <span
+              className={cn(
+                'relative inline-flex h-4 w-7 items-center rounded-full transition-colors',
+                isNda ? 'bg-primary' : 'bg-muted-foreground/30',
+              )}
+            >
+              <span
+                className={cn(
+                  'inline-block size-3 rounded-full bg-background transition-transform',
+                  isNda ? 'translate-x-3.5' : 'translate-x-0.5',
+                )}
+              />
+            </span>
+            <span>Проект под NDA</span>
+          </button>
         </PropertyRow>
         <PropertyRow icon={Link2} label="Ссылка" error={errors.url?.message} plain align="start">
           <Controller
@@ -1573,7 +1657,7 @@ const PortfolioSheetForm = ({
       ) : null}
 
       <div className="space-y-2 border-t border-border pt-3">
-        <div className="text-xs font-medium text-muted-foreground">Обложка</div>
+        <div className="text-sm font-medium text-foreground">Обложка</div>
         <ImageDropzone
           variant="cover"
           imageUrl={imageUrl}
@@ -1584,8 +1668,7 @@ const PortfolioSheetForm = ({
         />
       </div>
 
-      <div className="space-y-1.5 border-t border-border pt-3">
-        <div className="text-xs font-medium text-muted-foreground">Описание</div>
+      <div className="border-t border-border pt-4">
         <Controller
           control={control}
           name="description"
@@ -1597,7 +1680,7 @@ const PortfolioSheetForm = ({
             />
           )}
         />
-        {errors.description?.message ? <p className="text-xs text-destructive">{errors.description.message}</p> : null}
+        {errors.description?.message ? <p className="mt-1 text-xs text-destructive">{errors.description.message}</p> : null}
       </div>
 
       <div className={sheetFooterClass}>
@@ -1916,6 +1999,10 @@ export const ProfilePage = () => {
   const [newCategoryName, setNewCategoryName] = useState('')
   const [editingCategory, setEditingCategory] = useState<string | null>(null)
   const [editingCategoryName, setEditingCategoryName] = useState('')
+  const dragSkillRef = useRef<string | null>(null)
+  const [dragOverSkill, setDragOverSkill] = useState<string | null>(null)
+  const [editingSkill, setEditingSkill] = useState<string | null>(null)
+  const [editingSkillName, setEditingSkillName] = useState('')
   const [mainSheetOpen, setMainSheetOpen] = useState(false)
   const [educationSheetOpen, setEducationSheetOpen] = useState(false)
   const [languagesSheetOpen, setLanguagesSheetOpen] = useState(false)
@@ -2071,6 +2158,31 @@ export const ProfilePage = () => {
     updateProfile.mutate({ skills: profile.skills.filter((s) => s !== skill) })
   }
 
+  const handleReorderSkills = (fromSkill: string, toSkill: string) => {
+    if (!profile || fromSkill === toSkill) return
+    const fromIdx = profile.skills.indexOf(fromSkill)
+    const toIdx = profile.skills.indexOf(toSkill)
+    if (fromIdx === -1 || toIdx === -1) return
+    const next = [...profile.skills]
+    const [moved] = next.splice(fromIdx, 1)
+    next.splice(toIdx, 0, moved)
+    updateProfile.mutate({ skills: next })
+  }
+
+  const handleRenameSkill = (oldSkill: string, rawNext: string) => {
+    setEditingSkill(null)
+    if (!profile) return
+    const nextSkill = rawNext.trim()
+    if (!nextSkill || nextSkill === oldSkill) return
+    const duplicate = profile.skills.some(
+      (s) => s.toLowerCase() === nextSkill.toLowerCase() && s.toLowerCase() !== oldSkill.toLowerCase(),
+    )
+    if (duplicate) return
+    updateProfile.mutate({
+      skills: profile.skills.map((s) => (s === oldSkill ? nextSkill : s)),
+    })
+  }
+
   const handleAddCategory = (rawName: string) => {
     if (!profile) return
     const clean = rawName.trim()
@@ -2137,7 +2249,7 @@ export const ProfilePage = () => {
             <div className="flex items-center gap-2">
               <CopyActionButton text={fullCvText} label="Копировать резюме" variant="secondary" size="default" />
               <Button onClick={() => setMainSheetOpen(true)}>
-                <Pencil className="mr-2 size-4" />
+                <Pencil className="size-4" />
                 Редактировать
               </Button>
             </div>
@@ -2153,8 +2265,8 @@ export const ProfilePage = () => {
             {/* Hero Profile Card */}
             <div className="rounded-xl border bg-card p-5 sm:p-6">
               <div className="flex flex-col gap-5 lg:flex-row lg:items-start lg:justify-between">
-                <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:gap-5">
-                  <div className="flex h-28 w-28 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-secondary text-2xl font-semibold text-foreground sm:h-32 sm:w-32">
+                <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:gap-5">
+                  <div className="flex h-28 w-28 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-secondary text-2xl font-semibold text-foreground sm:h-40 sm:w-40">
                     {profile.avatarUrl ? (
                       <img src={profile.avatarUrl} alt={profile.fullName ?? 'Фото профиля'} className="h-full w-full object-cover" />
                     ) : (
@@ -2187,32 +2299,73 @@ export const ProfilePage = () => {
                 </div>
 
                 {/* Metrics */}
-                <div className="flex shrink-0 flex-wrap items-center gap-2">
+                <div className="grid w-full shrink-0 grid-cols-3 divide-x divide-border overflow-hidden rounded-xl border border-border bg-muted/20 lg:w-auto lg:min-w-[372px]">
                   <button
                     type="button"
                     onClick={() => setTab('cv')}
-                    className="min-w-[96px] rounded-lg bg-muted/60 px-3.5 py-2.5 text-left transition-colors hover:bg-muted"
+                    className="group flex flex-col justify-between gap-2.5 px-4 py-3.5 text-left transition-colors hover:bg-muted/60"
                   >
-                    <div className="text-[11px] text-muted-foreground">Опыт</div>
-                    <div className="mt-0.5 text-sm font-semibold tabular-nums sm:text-base">
-                      {formatMonthsRu(totalExperienceMonths)}
+                    <div className="flex items-center justify-between gap-1.5 text-[11px] font-medium text-muted-foreground">
+                      <span className="inline-flex items-center gap-1.5">
+                        <Briefcase className="size-3.5 shrink-0" />
+                        <span>Опыт</span>
+                      </span>
+                      <ArrowUpRight className="size-3 shrink-0 opacity-0 transition-opacity group-hover:opacity-70" />
+                    </div>
+                    <div className="flex items-baseline gap-1">
+                      <span className="text-2xl leading-none font-semibold tracking-tight tabular-nums text-foreground">
+                        {totalExperienceMonths >= 12 ? Math.floor(totalExperienceMonths / 12) : totalExperienceMonths}
+                      </span>
+                      <span className="text-xs font-medium text-muted-foreground">
+                        {totalExperienceMonths >= 12
+                          ? formatMonthsRu(totalExperienceMonths).replace(/^\d+\s*/, '')
+                          : 'мес'}
+                      </span>
                     </div>
                   </button>
                   <button
                     type="button"
                     onClick={() => setTab('portfolio')}
-                    className="min-w-[96px] rounded-lg bg-muted/60 px-3.5 py-2.5 text-left transition-colors hover:bg-muted"
+                    className="group flex flex-col justify-between gap-2.5 px-4 py-3.5 text-left transition-colors hover:bg-muted/60"
                   >
-                    <div className="text-[11px] text-muted-foreground">Портфолио</div>
-                    <div className="mt-0.5 text-sm font-semibold tabular-nums sm:text-base">{portfolio.length}</div>
+                    <div className="flex items-center justify-between gap-1.5 text-[11px] font-medium text-muted-foreground">
+                      <span className="inline-flex items-center gap-1.5">
+                        <Folder className="size-3.5 shrink-0" />
+                        <span>Портфолио</span>
+                      </span>
+                      <ArrowUpRight className="size-3 shrink-0 opacity-0 transition-opacity group-hover:opacity-70" />
+                    </div>
+                    <div className="flex items-baseline gap-1.5">
+                      <span className="text-2xl leading-none font-semibold tracking-tight tabular-nums text-foreground">
+                        {portfolio.length}
+                      </span>
+                      <span className="text-xs font-medium text-muted-foreground">
+                        {portfolio.length === 1
+                          ? 'проект'
+                          : portfolio.length >= 2 && portfolio.length <= 4
+                            ? 'проекта'
+                            : 'проектов'}
+                      </span>
+                    </div>
                   </button>
                   <button
                     type="button"
                     onClick={() => setTab('cv')}
-                    className="min-w-[96px] rounded-lg bg-muted/60 px-3.5 py-2.5 text-left transition-colors hover:bg-muted"
+                    className="group flex flex-col justify-between gap-2.5 px-4 py-3.5 text-left transition-colors hover:bg-muted/60"
                   >
-                    <div className="text-[11px] text-muted-foreground">Навыки</div>
-                    <div className="mt-0.5 text-sm font-semibold tabular-nums sm:text-base">{profile.skills.length}</div>
+                    <div className="flex items-center justify-between gap-1.5 text-[11px] font-medium text-muted-foreground">
+                      <span className="inline-flex items-center gap-1.5">
+                        <Tag className="size-3.5 shrink-0" />
+                        <span>Навыки</span>
+                      </span>
+                      <ArrowUpRight className="size-3 shrink-0 opacity-0 transition-opacity group-hover:opacity-70" />
+                    </div>
+                    <div className="flex items-baseline gap-1.5">
+                      <span className="text-2xl leading-none font-semibold tracking-tight tabular-nums text-foreground">
+                        {profile.skills.length}
+                      </span>
+                      <span className="text-xs font-medium text-muted-foreground">в стеке</span>
+                    </div>
                   </button>
                 </div>
               </div>
@@ -2240,56 +2393,10 @@ export const ProfilePage = () => {
                   </div>
                 ) : null}
               </div>
-
-              {profile.about ? (
-                <div className="mt-4 border-t border-border pt-4">
-                  <RichDisplayText value={profile.about} className="text-sm leading-6 text-foreground/90" />
-                </div>
-              ) : null}
             </div>
 
             {tab === 'cv' ? (
-              <>
-                <SectionGroup
-                  title="Навыки и стек"
-                  action={
-                    <StackMultiSelect
-                      value={profile.skills}
-                      options={allKnownStack}
-                      onChange={(nextSkills) => updateProfile.mutate({ skills: nextSkills })}
-                      placeholder="Выбрать или добавить"
-                      triggerVariant="button"
-                    />
-                  }
-                >
-                  <div className="p-4 sm:p-6">
-                    {profile.skills.length > 0 ? (
-                      <div className="flex flex-wrap gap-1.5">
-                        {profile.skills.map((skill) => (
-                          <span
-                            key={skill}
-                            className="inline-flex h-7 items-center gap-1.5 rounded-md bg-secondary px-2.5 text-xs text-secondary-foreground"
-                          >
-                            <span>{skill}</span>
-                            <button
-                              type="button"
-                              aria-label={`Удалить ${skill}`}
-                              onClick={() => handleRemoveSkill(skill)}
-                              className="text-muted-foreground transition-colors hover:text-foreground"
-                            >
-                              <X className="size-3" />
-                            </button>
-                          </span>
-                        ))}
-                      </div>
-                    ) : (
-                      <p className="text-[13px] text-muted-foreground">
-                        Навыки пока не добавлены. Нажмите «Выбрать или добавить», чтобы сформировать стек.
-                      </p>
-                    )}
-                  </div>
-                </SectionGroup>
-
+              <div className="grid grid-cols-1 items-start gap-3 lg:grid-cols-[minmax(0,1.75fr)_minmax(300px,1fr)]">
                 <SectionGroup
                   title={
                     <span className="inline-flex items-center gap-2">
@@ -2319,8 +2426,8 @@ export const ProfilePage = () => {
                   ) : (
                     <div className="divide-y divide-border">
                       {experiences.map((exp) => (
-                        <div key={exp.id} className="group flex flex-col gap-3 p-4 sm:flex-row sm:gap-6 sm:p-6">
-                          <div className="shrink-0 space-y-1 sm:w-44">
+                        <div key={exp.id} className="group flex flex-col gap-3 p-4 sm:flex-row sm:gap-5 sm:p-6">
+                          <div className="shrink-0 space-y-1 sm:w-40">
                             <div className="text-xs font-medium tabular-nums text-foreground">
                               {formatExperiencePeriod(exp)}
                             </div>
@@ -2333,7 +2440,7 @@ export const ProfilePage = () => {
                               <div className="min-w-0 space-y-1">
                                 <div className="flex flex-wrap items-center gap-1.5">
                                   <Building2 className="size-4 shrink-0 text-muted-foreground" />
-                                  <span className="text-sm font-semibold">{exp.company}</span>
+                                  <span className="text-base font-semibold leading-snug">{exp.company}</span>
                                   {exp.location ? (
                                     <span className="text-xs text-muted-foreground">· {exp.location}</span>
                                   ) : null}
@@ -2383,14 +2490,135 @@ export const ProfilePage = () => {
                   )}
                 </SectionGroup>
 
-                <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
+                <div className="space-y-3 lg:sticky lg:top-[76px]">
                   <SectionGroup
-                    title={
-                      <span className="inline-flex items-center gap-2">
-                        <GraduationCap className="size-4 text-muted-foreground" />
-                        <span>Образование</span>
-                      </span>
+                    title="Обо мне"
+                    action={
+                      <button
+                        type="button"
+                        onClick={() => setMainSheetOpen(true)}
+                        className="text-xs font-medium text-primary hover:text-primary/80"
+                      >
+                        Редактировать
+                      </button>
                     }
+                  >
+                    <div className="p-4 sm:p-5">
+                      {profile.about ? (
+                        <RichDisplayText value={profile.about} className="text-sm leading-6 text-foreground/90" />
+                      ) : (
+                        <p className="text-[13px] text-muted-foreground">
+                          Расскажите о себе, специализации и подходе к работе.
+                        </p>
+                      )}
+                    </div>
+                  </SectionGroup>
+
+                  <SectionGroup
+                    title="Навыки и стек"
+                    action={
+                      <StackMultiSelect
+                        value={profile.skills}
+                        options={allKnownStack}
+                        onChange={(nextSkills) => updateProfile.mutate({ skills: nextSkills })}
+                        placeholder="Выбрать или добавить"
+                        triggerVariant="button"
+                      />
+                    }
+                  >
+                    <div className="p-4 sm:p-5">
+                      {profile.skills.length > 0 ? (
+                        <div className="flex flex-wrap gap-1.5">
+                          {profile.skills.map((skill) =>
+                            editingSkill === skill ? (
+                              <input
+                                key={skill}
+                                autoFocus
+                                value={editingSkillName}
+                                className="h-7 w-32 rounded-md border border-input bg-background px-2.5 text-xs outline-none"
+                                onChange={(event) => setEditingSkillName(event.target.value)}
+                                onBlur={() => handleRenameSkill(skill, editingSkillName)}
+                                onKeyDown={(event) => {
+                                  if (event.key === 'Enter') {
+                                    event.preventDefault()
+                                    handleRenameSkill(skill, editingSkillName)
+                                  }
+                                  if (event.key === 'Escape') {
+                                    setEditingSkill(null)
+                                  }
+                                }}
+                              />
+                            ) : (
+                              <span
+                                key={skill}
+                                draggable
+                                onDragStart={(event) => {
+                                  dragSkillRef.current = skill
+                                  event.dataTransfer.effectAllowed = 'move'
+                                  event.dataTransfer.setData('text/plain', skill)
+                                }}
+                                onDragOver={(event) => {
+                                  if (!dragSkillRef.current || dragSkillRef.current === skill) return
+                                  event.preventDefault()
+                                  if (dragOverSkill !== skill) setDragOverSkill(skill)
+                                }}
+                                onDragLeave={() => {
+                                  setDragOverSkill((current) => (current === skill ? null : current))
+                                }}
+                                onDrop={(event) => {
+                                  event.preventDefault()
+                                  const fromSkill = dragSkillRef.current
+                                  dragSkillRef.current = null
+                                  setDragOverSkill(null)
+                                  if (fromSkill && fromSkill !== skill) {
+                                    handleReorderSkills(fromSkill, skill)
+                                  }
+                                }}
+                                onDragEnd={() => {
+                                  dragSkillRef.current = null
+                                  setDragOverSkill(null)
+                                }}
+                                className={cn(
+                                  'inline-flex h-7 cursor-grab items-center gap-1.5 rounded-md bg-secondary px-2.5 text-xs text-secondary-foreground select-none active:cursor-grabbing',
+                                  dragOverSkill === skill && 'ring-2 ring-foreground/25',
+                                )}
+                              >
+                                <span>{skill}</span>
+                                <span className="flex items-center gap-0.5">
+                                  <button
+                                    type="button"
+                                    title={`Переименовать ${skill}`}
+                                    onClick={() => {
+                                      setEditingSkill(skill)
+                                      setEditingSkillName(skill)
+                                    }}
+                                    className="text-muted-foreground transition-colors hover:text-foreground"
+                                  >
+                                    <Pencil className="size-3" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    aria-label={`Удалить ${skill}`}
+                                    onClick={() => handleRemoveSkill(skill)}
+                                    className="text-muted-foreground transition-colors hover:text-foreground"
+                                  >
+                                    <X className="size-3" />
+                                  </button>
+                                </span>
+                              </span>
+                            ),
+                          )}
+                        </div>
+                      ) : (
+                        <p className="text-[13px] text-muted-foreground">
+                          Навыки пока не добавлены. Нажмите «Выбрать или добавить», чтобы сформировать стек.
+                        </p>
+                      )}
+                    </div>
+                  </SectionGroup>
+
+                  <SectionGroup
+                    title="Образование"
                     action={
                       <button
                         type="button"
@@ -2401,7 +2629,7 @@ export const ProfilePage = () => {
                       </button>
                     }
                   >
-                    <div className="p-4 sm:p-6">
+                    <div className="p-4 sm:p-5">
                       {profile.education.length === 0 ? (
                         <p className="text-[13px] text-muted-foreground">Образование пока не указано.</p>
                       ) : (
@@ -2427,12 +2655,7 @@ export const ProfilePage = () => {
                   </SectionGroup>
 
                   <SectionGroup
-                    title={
-                      <span className="inline-flex items-center gap-2">
-                        <Languages className="size-4 text-muted-foreground" />
-                        <span>Языки и доп. информация</span>
-                      </span>
-                    }
+                    title="Языки и доп. информация"
                     action={
                       <button
                         type="button"
@@ -2443,7 +2666,7 @@ export const ProfilePage = () => {
                       </button>
                     }
                   >
-                    <div className="space-y-4 p-4 sm:p-6">
+                    <div className="space-y-4 p-4 sm:p-5">
                       {profile.languages.length > 0 ? (
                         <div className="flex flex-wrap gap-1.5">
                           {profile.languages.map((lang) => (
@@ -2477,7 +2700,7 @@ export const ProfilePage = () => {
                     </div>
                   </SectionGroup>
                 </div>
-              </>
+              </div>
             ) : (
               <SectionGroup
                 title="Портфолио"
@@ -2632,10 +2855,16 @@ export const ProfilePage = () => {
                               </span>
                             </div>
                           )}
+                          {item.isNda ? (
+                            <span className="absolute top-2.5 left-2.5 inline-flex items-center gap-1 rounded-md bg-background/90 px-2 py-0.5 text-[11px] font-medium text-foreground backdrop-blur-xs">
+                              <Lock className="size-3" />
+                              NDA
+                            </span>
+                          ) : null}
                         </button>
 
                         <div className="flex items-center justify-between gap-2">
-                          <div className="flex min-w-0 flex-1 items-center gap-2">
+                          <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
                             <button
                               type="button"
                               onClick={() => {
@@ -2649,6 +2878,12 @@ export const ProfilePage = () => {
                             {item.category ? (
                               <Badge variant="secondary" className="shrink-0">
                                 {item.category}
+                              </Badge>
+                            ) : null}
+                            {item.isNda ? (
+                              <Badge variant="secondary" className="shrink-0 gap-1">
+                                <Lock className="size-2.5" />
+                                NDA
                               </Badge>
                             ) : null}
                           </div>
@@ -2677,6 +2912,12 @@ export const ProfilePage = () => {
                             </button>
                           </div>
                         </div>
+
+                        {formatPortfolioPeriod(item.startDate, item.endDate) ? (
+                          <div className="text-[11px] tabular-nums text-muted-foreground">
+                            {formatPortfolioPeriod(item.startDate, item.endDate)}
+                          </div>
+                        ) : null}
 
                         {item.description ? (
                           <p className="line-clamp-2 text-xs leading-5 text-muted-foreground">
@@ -2712,7 +2953,7 @@ export const ProfilePage = () => {
           <SheetHeader>
             <SheetTitle>Редактировать профиль</SheetTitle>
           </SheetHeader>
-          <div className="px-4 pb-6">
+          <div className="px-4">
             {profile ? (
               <ProfileMainSheet
                 key={mainSheetOpen ? profile.updatedAt : 'closed'}
@@ -2741,7 +2982,7 @@ export const ProfilePage = () => {
           <SheetHeader>
             <SheetTitle>{experienceSheet ? 'Редактировать опыт' : 'Новое место работы'}</SheetTitle>
           </SheetHeader>
-          <div className="px-4 pb-6">
+          <div className="px-4">
             <ExperienceSheetForm
               key={experienceSheet?.id ?? 'new-experience'}
               experience={experienceSheet}
@@ -2774,7 +3015,7 @@ export const ProfilePage = () => {
           <SheetHeader>
             <SheetTitle>{portfolioSheet ? 'Редактировать работу' : 'Новая работа'}</SheetTitle>
           </SheetHeader>
-          <div className="px-4 pb-6">
+          <div className="px-4">
             <PortfolioSheetForm
               key={portfolioSheet?.id ?? 'new-portfolio'}
               item={portfolioSheet}
@@ -2802,7 +3043,7 @@ export const ProfilePage = () => {
           <SheetHeader>
             <SheetTitle>Образование</SheetTitle>
           </SheetHeader>
-          <div className="px-4 pb-6">
+          <div className="px-4">
             {profile ? (
               <EducationSheet
                 key={educationSheetOpen ? profile.updatedAt : 'closed'}
@@ -2823,7 +3064,7 @@ export const ProfilePage = () => {
           <SheetHeader>
             <SheetTitle>Языки и доп. информация</SheetTitle>
           </SheetHeader>
-          <div className="px-4 pb-6">
+          <div className="px-4">
             {profile ? (
               <LanguagesExtraSheet
                 key={languagesSheetOpen ? profile.updatedAt : 'closed'}

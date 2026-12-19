@@ -5,6 +5,7 @@ import express, { type NextFunction, type Request, type Response } from 'express
 import helmet from 'helmet'
 import {
   authCredentialsSchema,
+  DEFAULT_TASK_STATUSES,
   dateSchema,
   formatTaskCode,
   goalPayloadSchema,
@@ -63,6 +64,7 @@ import {
   type ScheduleTimeEntryPayload,
   type ScheduleTimeEntryUpdate,
   type TaskPayload,
+  type TaskStatusConfig,
   type TaskTimeEntryPayload,
   type TaskTimeEntryUpdate,
   type TaskUpdate,
@@ -2625,6 +2627,7 @@ type DbProfile = {
   education_level: string | null
   skills: string[] | null
   portfolio_categories: string[] | null
+  task_statuses: TaskStatusConfig[] | null
   social_links: ProfileSocialLink[] | null
   education: ProfileEducationItem[] | null
   languages: ProfileLanguageItem[] | null
@@ -2653,6 +2656,9 @@ type DbProfilePortfolio = {
   user_id: string
   title: string
   category: string | null
+  start_date: string | null
+  end_date: string | null
+  is_nda: boolean
   description: string | null
   image_url: string | null
   url: string | null
@@ -2663,11 +2669,11 @@ type DbProfilePortfolio = {
 }
 
 const profileColumns =
-  'id,email,full_name,initials,avatar_url,headline,specialization,location,work_format,employment_type,birth_date,phone,contact_email,telegram,preferred_contact,short_bio,about,education_level,skills,portfolio_categories,social_links,education,languages,additional_info,updated_at'
+  'id,email,full_name,initials,avatar_url,headline,specialization,location,work_format,employment_type,birth_date,phone,contact_email,telegram,preferred_contact,short_bio,about,education_level,skills,portfolio_categories,task_statuses,social_links,education,languages,additional_info,updated_at'
 const profileExperienceColumns =
   'id,user_id,company,location,industry,position,start_month,end_month,is_current,description,sort_order,created_at,updated_at'
 const profilePortfolioColumns =
-  'id,user_id,title,category,description,image_url,url,tags,sort_order,created_at,updated_at'
+  'id,user_id,title,category,start_date,end_date,is_nda,description,image_url,url,tags,sort_order,created_at,updated_at'
 
 const mapProfile = (row: DbProfile) => ({
   id: row.id,
@@ -2690,6 +2696,7 @@ const mapProfile = (row: DbProfile) => ({
   educationLevel: row.education_level ?? null,
   skills: Array.isArray(row.skills) ? row.skills : [],
   portfolioCategories: Array.isArray(row.portfolio_categories) ? row.portfolio_categories : [],
+  taskStatuses: Array.isArray(row.task_statuses) && row.task_statuses.length > 0 ? row.task_statuses : DEFAULT_TASK_STATUSES,
   socialLinks: Array.isArray(row.social_links) ? row.social_links : [],
   education: Array.isArray(row.education) ? row.education : [],
   languages: Array.isArray(row.languages) ? row.languages : [],
@@ -2718,6 +2725,9 @@ const mapProfilePortfolio = (row: DbProfilePortfolio) => ({
   userId: row.user_id,
   title: row.title,
   category: row.category ?? null,
+  startDate: row.start_date ?? null,
+  endDate: row.end_date ?? null,
+  isNda: Boolean(row.is_nda),
   description: row.description ?? null,
   imageUrl: row.image_url ?? null,
   url: row.url ?? null,
@@ -2821,6 +2831,7 @@ app.patch(
     if (payload.educationLevel !== undefined) update.education_level = payload.educationLevel || null
     if (payload.skills !== undefined) update.skills = payload.skills
     if (payload.portfolioCategories !== undefined) update.portfolio_categories = payload.portfolioCategories
+    if (payload.taskStatuses !== undefined) update.task_statuses = payload.taskStatuses
     if (payload.socialLinks !== undefined) update.social_links = payload.socialLinks
     if (payload.education !== undefined) update.education = payload.education
     if (payload.languages !== undefined) update.languages = payload.languages
@@ -2942,6 +2953,9 @@ app.post(
         user_id: userId,
         title: payload.title,
         category: payload.category || null,
+        start_date: payload.startDate || null,
+        end_date: payload.endDate || null,
+        is_nda: Boolean(payload.isNda),
         description: payload.description ?? null,
         image_url: payload.imageUrl || null,
         url: payload.url || null,
@@ -2966,6 +2980,9 @@ app.patch(
     const update: Record<string, unknown> = {}
     if (payload.title !== undefined) update.title = payload.title
     if (payload.category !== undefined) update.category = payload.category || null
+    if (payload.startDate !== undefined) update.start_date = payload.startDate || null
+    if (payload.endDate !== undefined) update.end_date = payload.endDate || null
+    if (payload.isNda !== undefined) update.is_nda = Boolean(payload.isNda)
     if (payload.description !== undefined) update.description = payload.description ?? null
     if (payload.imageUrl !== undefined) update.image_url = payload.imageUrl || null
     if (payload.url !== undefined) update.url = payload.url || null
