@@ -6,6 +6,7 @@ import { useState } from 'react'
 import { Controller, useForm, useWatch } from 'react-hook-form'
 import { z } from 'zod'
 import { Select } from '../components/form-controls'
+import { ProjectsPageSkeleton } from '../components/page-skeletons'
 import { PropertyRow, sheetFooterClass, sheetTitleClass } from '../components/property-row'
 import { InlineStatusSelect, type StatusOption } from '../components/inline-controls'
 import { RichTextEditor } from '../components/rich-text-editor'
@@ -14,7 +15,6 @@ import {
   ConfirmDeleteDialog,
   EmptyState,
   Input,
-  LoadingBlock,
   PageHeader,
   ProjectDot,
   SectionGroup,
@@ -343,9 +343,9 @@ export const ProjectsPage = () => {
           </Button>
         }
       />
-      <div className="px-3 py-3 sm:px-5 sm:py-4">
+      <div className="p-3 sm:p-5">
         {projectsQuery.isLoading ? (
-          <LoadingBlock />
+          <ProjectsPageSkeleton />
         ) : projectsQuery.isError ? (
           <div className="space-y-3">
             <EmptyState

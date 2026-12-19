@@ -1,14 +1,14 @@
 import { plainTextFromHtml, type Note, type NoteItem, type NoteTag } from '@luiza/shared'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { CheckCircle2, ChevronDown, Circle, Pencil, Pin, Plus, PlusCircle, Tag, X } from 'lucide-react'
-import { useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { NotesPageSkeleton } from '../components/page-skeletons'
 import { PropertyRow, sheetFooterClass, sheetTitleClass } from '../components/property-row'
 import { RichTextEditor } from '../components/rich-text-editor'
 import {
   Button,
   ConfirmDeleteDialog,
   EmptyState,
-  LoadingBlock,
   PageHeader,
   Sheet,
   SheetContent,
@@ -93,6 +93,57 @@ const ItemToggle = ({
   </button>
 )
 
+const useNotesColumnCount = () => {
+  const getCount = () => {
+    if (typeof window === 'undefined') return 3
+    if (window.matchMedia('(min-width: 1024px)').matches) return 3
+    if (window.matchMedia('(min-width: 640px)').matches) return 2
+    return 1
+  }
+
+  const [count, setCount] = useState(getCount)
+
+  useEffect(() => {
+    const mqLg = window.matchMedia('(min-width: 1024px)')
+    const mqSm = window.matchMedia('(min-width: 640px)')
+    const update = () => setCount(getCount())
+    mqLg.addEventListener('change', update)
+    mqSm.addEventListener('change', update)
+    window.addEventListener('resize', update)
+    update()
+    return () => {
+      mqLg.removeEventListener('change', update)
+      mqSm.removeEventListener('change', update)
+      window.removeEventListener('resize', update)
+    }
+  }, [])
+
+  return count
+}
+
+const estimateNoteHeight = (note: Note, doneOpen: boolean) => {
+  let height = 72
+  const openItems = note.items.filter((item) => !item.done)
+  const doneItems = note.items.filter((item) => item.done)
+  for (const item of openItems) {
+    height += Math.max(1, Math.ceil(item.title.length / 42)) * 22 + 6
+  }
+  if (doneItems.length > 0) {
+    height += 32
+    if (doneOpen) {
+      for (const item of doneItems) {
+        height += Math.max(1, Math.ceil(item.title.length / 42)) * 22 + 6
+      }
+    }
+  }
+  if (note.body) {
+    const snippetLen = plainTextFromHtml(note.body).length
+    if (snippetLen > 0) height += Math.min(4, Math.ceil(snippetLen / 46)) * 20 + 12
+  }
+  if (note.tags.length > 0) height += 32
+  return height
+}
+
 const NoteCard = ({
   note,
   doneOpen,
@@ -149,7 +200,7 @@ const NoteCard = ({
       onDrop={onDrop}
       onDragEnd={onDragEnd}
       className={cn(
-        'mb-3 flex w-full cursor-grab flex-col break-inside-avoid rounded-xl border bg-card p-4 text-left text-card-foreground transition-colors hover:bg-muted/20 active:cursor-grabbing',
+        'flex w-full cursor-grab flex-col rounded-xl border bg-card p-4 text-left text-card-foreground transition-colors hover:bg-muted/20 active:cursor-grabbing',
         isDragOver && 'ring-2 ring-foreground/20',
       )}
     >
@@ -551,66 +602,94 @@ export const NotesPage = () => {
     }
   }
 
-  const renderGrid = (items: Note[], group: 'pinned' | 'rest') => (
-    <div className="columns-1 gap-3 sm:columns-2 xl:columns-3">
-      {items.map((note) => (
-        <NoteCard
-          key={note.id}
-          note={note}
-          doneOpen={Boolean(doneOpenIds[note.id])}
-          isDragOver={dragOverId === note.id}
-          onToggleDoneOpen={() => setDoneOpenIds((current) => ({ ...current, [note.id]: !current[note.id] }))}
-          onOpen={() => {
-            if (skipCardClick.current) {
-              skipCardClick.current = false
-              return
-            }
-            openSheet(note)
-          }}
-          onToggleItem={(item) => toggleItem.mutate({ noteId: note.id, item })}
-          onTogglePin={() => updateNote.mutate({ id: note.id, body: { pinned: !note.pinned } })}
-          onDragStart={(event) => {
-            dragNoteId.current = note.id
-            dragGroup.current = group
-            skipCardClick.current = true
-            event.dataTransfer.effectAllowed = 'move'
-            event.dataTransfer.setData('text/plain', note.id)
-            if (!emptyDragImage.current) {
-              const canvas = document.createElement('canvas')
-              canvas.width = 1
-              canvas.height = 1
-              emptyDragImage.current = canvas
-            }
-            event.dataTransfer.setDragImage(emptyDragImage.current, 0, 0)
-          }}
-          onDragOver={(event) => {
-            if (!dragNoteId.current || dragGroup.current !== group) return
-            event.preventDefault()
-            if (dragNoteId.current !== note.id) setDragOverId(note.id)
-          }}
-          onDragLeave={() => setDragOverId((current) => (current === note.id ? null : current))}
-          onDrop={(event) => {
-            event.preventDefault()
-            event.stopPropagation()
-            const fromId = dragNoteId.current
-            const fromGroup = dragGroup.current
-            setDragOverId(null)
-            dragNoteId.current = null
-            dragGroup.current = null
-            if (fromId && fromGroup === group) void reorderNotes(fromId, note.id, group)
-          }}
-          onDragEnd={() => {
-            dragNoteId.current = null
-            dragGroup.current = null
-            setDragOverId(null)
-            window.setTimeout(() => {
-              skipCardClick.current = false
-            }, 0)
-          }}
-        />
-      ))}
-    </div>
-  )
+  const columnCount = useNotesColumnCount()
+
+  const renderGrid = (items: Note[], group: 'pinned' | 'rest') => {
+    const columns: Note[][] = Array.from({ length: columnCount }, () => [])
+    const colHeights = Array.from({ length: columnCount }, () => 0)
+
+    items.forEach((note, index) => {
+      let targetCol = index
+      if (index >= columnCount) {
+        targetCol = 0
+        for (let c = 1; c < columnCount; c += 1) {
+          if (colHeights[c] < colHeights[targetCol]) {
+            targetCol = c
+          }
+        }
+      }
+      columns[targetCol].push(note)
+      colHeights[targetCol] += estimateNoteHeight(note, Boolean(doneOpenIds[note.id]))
+    })
+
+    return (
+      <div
+        className="grid items-start gap-3"
+        style={{ gridTemplateColumns: `repeat(${columnCount}, minmax(0, 1fr))` }}
+      >
+        {columns.map((colItems, colIndex) => (
+          <div key={colIndex} className="flex min-w-0 flex-col gap-3">
+            {colItems.map((note) => (
+              <NoteCard
+                key={note.id}
+                note={note}
+                doneOpen={Boolean(doneOpenIds[note.id])}
+                isDragOver={dragOverId === note.id}
+                onToggleDoneOpen={() => setDoneOpenIds((current) => ({ ...current, [note.id]: !current[note.id] }))}
+                onOpen={() => {
+                  if (skipCardClick.current) {
+                    skipCardClick.current = false
+                    return
+                  }
+                  openSheet(note)
+                }}
+                onToggleItem={(item) => toggleItem.mutate({ noteId: note.id, item })}
+                onTogglePin={() => updateNote.mutate({ id: note.id, body: { pinned: !note.pinned } })}
+                onDragStart={(event) => {
+                  dragNoteId.current = note.id
+                  dragGroup.current = group
+                  skipCardClick.current = true
+                  event.dataTransfer.effectAllowed = 'move'
+                  event.dataTransfer.setData('text/plain', note.id)
+                  if (!emptyDragImage.current) {
+                    const canvas = document.createElement('canvas')
+                    canvas.width = 1
+                    canvas.height = 1
+                    emptyDragImage.current = canvas
+                  }
+                  event.dataTransfer.setDragImage(emptyDragImage.current, 0, 0)
+                }}
+                onDragOver={(event) => {
+                  if (!dragNoteId.current || dragGroup.current !== group) return
+                  event.preventDefault()
+                  if (dragNoteId.current !== note.id) setDragOverId(note.id)
+                }}
+                onDragLeave={() => setDragOverId((current) => (current === note.id ? null : current))}
+                onDrop={(event) => {
+                  event.preventDefault()
+                  event.stopPropagation()
+                  const fromId = dragNoteId.current
+                  const fromGroup = dragGroup.current
+                  setDragOverId(null)
+                  dragNoteId.current = null
+                  dragGroup.current = null
+                  if (fromId && fromGroup === group) void reorderNotes(fromId, note.id, group)
+                }}
+                onDragEnd={() => {
+                  dragNoteId.current = null
+                  dragGroup.current = null
+                  setDragOverId(null)
+                  window.setTimeout(() => {
+                    skipCardClick.current = false
+                  }, 0)
+                }}
+              />
+            ))}
+          </div>
+        ))}
+      </div>
+    )
+  }
 
   const doneCount = itemsDraft.filter((item) => item.done).length
   const totalCount = itemsDraft.length
@@ -626,7 +705,7 @@ export const NotesPage = () => {
           </Button>
         }
       />
-      <div className="space-y-4 px-3 py-3 sm:px-5 sm:py-4">
+      <div className="space-y-4 p-3 sm:p-5">
         <div className="flex flex-wrap items-center gap-1.5">
           <button
             type="button"
@@ -720,7 +799,7 @@ export const NotesPage = () => {
           />
         </div>
         {notesQuery.isLoading ? (
-          <LoadingBlock />
+          <NotesPageSkeleton />
         ) : filtered.length === 0 ? (
           <EmptyState title="Заметок пока нет" description="Создайте первую заметку со списком дел или текстом." />
         ) : (

@@ -48,13 +48,13 @@ import {
   registerLocalTimerStart,
   useLiveElapsedSeconds,
 } from '../components/task-sheet-sections'
+import { TasksPageSkeleton } from '../components/page-skeletons'
 import {
   Badge,
   Button,
   ConfirmDeleteDialog,
   EmptyState,
   Input,
-  LoadingBlock,
   PageHeader,
   ProjectDot,
   SectionGroup,
@@ -699,9 +699,9 @@ const TaskRowTimerChip = ({
           onStop(task.id)
         }}
         title="Поставить таймер на паузу"
-        className="inline-flex h-6 items-center gap-1 rounded-full bg-chart-4/35 px-2 text-[12px] leading-none font-medium tabular-nums text-[color-mix(in_oklch,var(--chart-5)_48%,black)] transition-colors hover:bg-chart-4/45 dark:text-chart-4"
+        className="inline-flex h-6 items-center gap-1.5 rounded-md bg-foreground px-2 font-mono text-[12px] leading-none font-medium tabular-nums text-background transition-colors hover:bg-foreground/90"
       >
-        <Pause className="size-3 shrink-0 fill-current" />
+        <Pause className="size-2.5 shrink-0 fill-current" />
         <span>{formatTimerClock(elapsed)}</span>
       </button>
     )
@@ -1294,11 +1294,11 @@ export const TasksPage = () => {
           </div>
         }
       />
-      <div className="space-y-3 px-3 py-3 sm:px-5 sm:py-4">
+      <div className="space-y-3 p-3 sm:p-5">
         {projects.length === 0 ? (
           <EmptyState title="Сначала создайте проект" description="У задачи обязательно должен быть выбран проект." />
         ) : tasksQuery.isLoading || projectsQuery.isLoading ? (
-          <LoadingBlock />
+          <TasksPageSkeleton />
         ) : groups.length === 0 ? (
           <EmptyState title="Задач пока нет" description="Создайте первую задачу и она появится в нужной группе." />
         ) : (

@@ -11,13 +11,14 @@ import type {
 import { formatTaskCode, hasRichContent, scheduleEntryPayloadSchema, plainTextFromHtml, type ScheduleStatus } from '@luiza/shared'
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { addDays, addMonths, addWeeks, eachDayOfInterval, format, parseISO, subDays, subMonths, subWeeks } from 'date-fns'
-import { Calendar, CircleDot, Clock3, Copy, GripVertical, ListTodo, Pause, Pencil, Play, Plus, Trash2 } from 'lucide-react'
+import { ArrowUpRight, Calendar, CircleDot, Clock3, Copy, GripVertical, ListTodo, Pause, Pencil, Play, Plus, Trash2 } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useForm, Controller, useWatch } from 'react-hook-form'
-import { useSearchParams } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import { z } from 'zod'
 import { ScheduleDateTimePicker, SearchableSelect, Select } from '../components/form-controls'
 import { InlineEstimatePopover, InlineStatusSelect, type StatusOption } from '../components/inline-controls'
+import { SchedulePageSkeleton } from '../components/page-skeletons'
 import { PropertyRow, sheetFooterClass, sheetTitleClass } from '../components/property-row'
 import { RichTextEditor } from '../components/rich-text-editor'
 import {
@@ -37,7 +38,6 @@ import {
   Button,
   ConfirmDeleteDialog,
   Input,
-  LoadingBlock,
   PageHeader,
   ProjectDot,
   SectionGroup,
@@ -81,9 +81,9 @@ const ScheduleRowTimerChip = ({
           onStop()
         }}
         title="Поставить таймер на паузу"
-        className="inline-flex h-6 items-center gap-1 rounded-full bg-chart-4/35 px-2 text-[12px] leading-none font-medium tabular-nums text-[color-mix(in_oklch,var(--chart-5)_48%,black)] transition-colors hover:bg-chart-4/45 dark:text-chart-4"
+        className="inline-flex h-6 items-center gap-1.5 rounded-md bg-foreground px-2 font-mono text-[12px] leading-none font-medium tabular-nums text-background transition-colors hover:bg-foreground/90"
       >
-        <Pause className="size-3 shrink-0 fill-current" />
+        <Pause className="size-2.5 shrink-0 fill-current" />
         <span>{formatTimerClock(elapsed)}</span>
       </button>
     )
@@ -477,6 +477,10 @@ export const SchedulePage = () => {
           old ? { items: [stopped, ...old.items.filter((e) => e.id !== stopped.id && e.endedAt !== null)] } : old,
         )
       }
+      if (stoppedEntries.length > 0) {
+        void queryClient.invalidateQueries({ queryKey: ['tasks'] })
+        void queryClient.invalidateQueries({ queryKey: ['task-time-entries'] })
+      }
     },
   })
 
@@ -515,6 +519,8 @@ export const SchedulePage = () => {
         const filtered = old.items.filter((e) => e.id !== item.id && e.endedAt !== null)
         return { items: [item, ...filtered] }
       })
+      void queryClient.invalidateQueries({ queryKey: ['tasks'] })
+      void queryClient.invalidateQueries({ queryKey: ['task-time-entries'] })
     },
   })
 
@@ -610,9 +616,9 @@ export const SchedulePage = () => {
           </div>
         }
       />
-      <div className="space-y-3 px-3 py-3 sm:px-5 sm:py-4">
+      <div className="space-y-3 p-3 sm:p-5">
         {scheduleQuery.isLoading ? (
-          <LoadingBlock />
+          <SchedulePageSkeleton count={mode === 'day' ? 1 : 4} />
         ) : (
           grouped.map((day) => {
             const todayKey = format(new Date(), 'yyyy-MM-dd')
@@ -1112,30 +1118,43 @@ const ScheduleEntryForm = ({
             control={control}
             name="taskId"
             render={({ field }) => (
-              <SearchableSelect
-                value={field.value ?? 'none'}
-                onChange={field.onChange}
-                placeholder="Без задачи"
-                searchPlaceholder="Поиск по задаче или проекту…"
-                emptyText="Задачи не найдены"
-                options={[
-                  { value: 'none', label: 'Без задачи' },
-                  ...tasks.map((task) => {
-                    const project = projectMap.get(task.projectId)
-                    const metaParts = [
-                      formatTaskCode(task, project),
-                      project?.name,
-                      task.startAt ? formatDateLabel(task.startAt, 'd MMM') : null,
-                    ].filter(Boolean)
-                    return {
-                      value: task.id,
-                      label: task.title,
-                      meta: metaParts.length > 0 ? metaParts.join(' · ') : undefined,
-                      icon: project ? <ProjectDot color={project.color} /> : undefined,
-                    }
-                  }),
-                ]}
-              />
+              <div className="flex min-w-0 flex-1 items-center gap-1">
+                <div className="min-w-0 flex-1">
+                  <SearchableSelect
+                    value={field.value ?? 'none'}
+                    onChange={field.onChange}
+                    placeholder="Без задачи"
+                    searchPlaceholder="Поиск по задаче или проекту…"
+                    emptyText="Задачи не найдены"
+                    options={[
+                      { value: 'none', label: 'Без задачи' },
+                      ...tasks.map((task) => {
+                        const project = projectMap.get(task.projectId)
+                        const metaParts = [
+                          formatTaskCode(task, project),
+                          project?.name,
+                          task.startAt ? formatDateLabel(task.startAt, 'd MMM') : null,
+                        ].filter(Boolean)
+                        return {
+                          value: task.id,
+                          label: task.title,
+                          meta: metaParts.length > 0 ? metaParts.join(' · ') : undefined,
+                          icon: project ? <ProjectDot color={project.color} /> : undefined,
+                        }
+                      }),
+                    ]}
+                  />
+                </div>
+                {field.value && field.value !== 'none' ? (
+                  <Link
+                    to={`/tasks?taskId=${encodeURIComponent(field.value)}`}
+                    title="Открыть задачу"
+                    className="inline-flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+                  >
+                    <ArrowUpRight className="size-4" />
+                  </Link>
+                ) : null}
+              </div>
             )}
           />
         </PropertyRow>
@@ -1158,6 +1177,10 @@ const ScheduleEntryForm = ({
             patchSchedule((items) =>
               items.map((item) => (item.id === entry.id ? { ...item, trackedSeconds: exactTrackedSeconds } : item)),
             )
+            if (entry.taskId) {
+              void queryClient.invalidateQueries({ queryKey: ['tasks'] })
+              void queryClient.invalidateQueries({ queryKey: ['task-time-entries', entry.taskId] })
+            }
           }}
         />
       ) : null}

@@ -103,6 +103,8 @@ export const FloatingActiveTimer = () => {
           return { items: [item, ...old.items.filter((e) => e.id !== item.id && e.endedAt !== null)] }
         })
         void queryClient.invalidateQueries({ queryKey: ['schedule'] })
+        void queryClient.invalidateQueries({ queryKey: ['tasks'] })
+        void queryClient.invalidateQueries({ queryKey: ['task-time-entries'] })
       }
       void queryClient.invalidateQueries({ queryKey: ['active-timer'] })
     },
@@ -158,7 +160,7 @@ export const FloatingActiveTimer = () => {
   }
 
   return (
-    <div className="fixed right-4 bottom-4 z-40 flex max-w-[calc(100vw-2rem)] items-center gap-2 rounded-xl border bg-card px-3 py-2 text-card-foreground shadow-sm">
+    <div className="fixed right-4 bottom-4 z-40 flex max-w-[calc(100vw-2rem)] items-center gap-2 rounded-xl border border-foreground/15 bg-card px-2.5 py-2 text-card-foreground">
       <button
         type="button"
         onClick={() => {
@@ -171,13 +173,13 @@ export const FloatingActiveTimer = () => {
         title={isRunning ? 'Поставить на паузу' : 'Продолжить трекер'}
         className={
           isRunning
-            ? 'inline-flex h-7 shrink-0 items-center gap-1.5 rounded-full bg-chart-4/35 px-2.5 text-xs font-medium tabular-nums text-[color-mix(in_oklch,var(--chart-5)_48%,black)] transition-colors hover:bg-chart-4/45 dark:text-chart-4'
-            : 'inline-flex h-7 shrink-0 items-center gap-1.5 rounded-full bg-secondary px-2.5 text-xs font-medium text-foreground transition-colors hover:bg-secondary/80'
+            ? 'inline-flex h-7 shrink-0 items-center gap-1.5 rounded-lg bg-foreground px-2.5 font-mono text-xs font-medium tabular-nums text-background transition-colors hover:bg-foreground/90'
+            : 'inline-flex h-7 shrink-0 items-center gap-1.5 rounded-lg bg-secondary px-2.5 text-xs font-medium text-foreground transition-colors hover:bg-secondary/80'
         }
       >
         {isRunning ? (
           <>
-            <Pause className="size-3 shrink-0 fill-current" />
+            <Pause className="size-2.5 shrink-0 fill-current" />
             <span>{formatTimerClock(elapsed)}</span>
           </>
         ) : (

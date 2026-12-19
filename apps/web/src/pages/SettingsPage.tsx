@@ -27,7 +27,7 @@ export const SettingsPage = () => {
   return (
     <div className="min-h-full bg-background">
       <PageHeader title="Настройки" />
-      <div className="max-w-3xl space-y-3 px-3 py-3 sm:px-5 sm:py-4">
+      <div className="max-w-3xl space-y-3 p-3 sm:p-5">
         <SectionGroup title="Расписание">
           <div className="flex flex-col gap-3 px-4 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-6">
             <div className="space-y-1">
