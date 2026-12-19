@@ -87,7 +87,7 @@ export const formatDurationVerbose = (totalSeconds: number) => {
   const parts: string[] = []
   if (hours > 0) parts.push(`${hours} ч`)
   if (mins > 0) parts.push(`${mins} мин`)
-  if (secs > 0 && hours === 0) parts.push(`${secs} сек`)
+  if (secs > 0) parts.push(`${secs} сек`)
   return parts.join(' ')
 }
 
@@ -100,7 +100,7 @@ export const formatDurationCompact = (totalSeconds: number) => {
   const parts: string[] = []
   if (hours > 0) parts.push(`${hours}ч`)
   if (mins > 0) parts.push(`${mins}м`)
-  if (secs > 0 && hours === 0) parts.push(`${secs}с`)
+  if (secs > 0) parts.push(`${secs}с`)
   return parts.join(' ')
 }
 
@@ -151,13 +151,13 @@ export const TaskTopActionBar = ({
         className={cn(
           'inline-flex h-8 items-center gap-1.5 rounded-md px-3 text-xs font-medium tabular-nums transition-colors',
           isRunning
-            ? 'bg-chart-4/35 text-[color-mix(in_oklch,var(--chart-5)_48%,black)] hover:bg-chart-4/45 dark:text-chart-4'
+            ? 'bg-foreground font-mono text-background hover:bg-foreground/90'
             : 'bg-secondary text-secondary-foreground hover:bg-secondary/80',
         )}
       >
         {isRunning ? (
           <>
-            <Pause className="size-3.5 fill-current" />
+            <Pause className="size-3 fill-current" />
             <span>{formatTimerClock(elapsed)}</span>
           </>
         ) : (
@@ -576,10 +576,10 @@ const TimeEntriesSection = ({
           ) : null}
 
           {entity.timerStartedAt ? (
-            <div className="flex items-center justify-between gap-3 rounded-md bg-chart-4/15 px-1.5 py-1.5 text-xs">
-              <span className="text-muted-foreground">Сейчас идёт отсчёт</span>
+            <div className="flex items-center justify-between gap-3 rounded-md bg-muted/60 px-2 py-1.5 text-xs">
+              <span className="font-medium text-foreground">Сейчас идёт отсчёт</span>
               <div className="flex shrink-0 items-center gap-2">
-                <span className="font-medium tabular-nums text-foreground">{formatDurationCompact(liveElapsed)}</span>
+                <span className="font-mono font-medium tabular-nums text-foreground">{formatDurationCompact(liveElapsed)}</span>
                 <div className="w-[42px]" aria-hidden="true" />
               </div>
             </div>

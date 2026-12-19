@@ -25,6 +25,7 @@ export const projectCodeSchema = z
 export const formatTaskCode = (task: { taskNumber: number }, project?: { code?: string | null } | null) =>
   project?.code ? `${project.code}-${task.taskNumber}` : `#${task.taskNumber}`
 export const dateSchema = z.iso.date()
+export const yearMonthSchema = z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/, 'Выберите месяц и год')
 export const timeOfDaySchema = z.string().regex(/^([01][0-9]|2[0-3]):[0-5][0-9]$/, 'Укажите время в формате ЧЧ:ММ')
 export const dateTimeSchema = z.iso.datetime({ offset: true })
 export const moneySchema = z.number().finite().nonnegative()
@@ -33,11 +34,169 @@ export const optionalMoneySchema = moneySchema.nullable()
 const nullableString = z.string().trim().nullable()
 const optionalTrimmedString = z.string().trim().optional()
 
+export const profileSocialLinkSchema = z.object({
+  id: z.string().min(1),
+  label: z.string().trim().min(1, 'Введите название').max(60, 'Название слишком длинное'),
+  url: z.string().trim().min(1, 'Введите ссылку').max(500, 'Ссылка слишком длинная'),
+})
+
+export const profileEducationItemSchema = z.object({
+  id: z.string().min(1),
+  level: z.string().trim().max(120, 'Слишком длинное значение').optional().default(''),
+  institution: z.string().trim().min(1, 'Введите учебное заведение').max(200, 'Название слишком длинное'),
+  degree: z.string().trim().max(240, 'Текст слишком длинный'),
+  year: z.string().trim().max(12, 'Слишком длинное значение'),
+})
+
+export const profileLanguageItemSchema = z.object({
+  id: z.string().min(1),
+  language: z.string().trim().min(1, 'Введите язык').max(80, 'Слишком длинное название'),
+  level: z.string().trim().max(80, 'Слишком длинное значение'),
+})
+
+export const profileInfoItemSchema = z.object({
+  id: z.string().min(1),
+  label: z.string().trim().min(1, 'Введите поле').max(100, 'Название слишком длинное'),
+  value: z.string().trim().min(1, 'Введите значение').max(240, 'Значение слишком длинное'),
+})
+
 export const profileSchema = z.object({
   id: idSchema,
   email: z.email(),
-  fullName: z.string().trim().nullable(),
+  fullName: nullableString,
+  initials: nullableString,
+  avatarUrl: nullableString,
+  headline: nullableString,
+  specialization: nullableString,
+  location: nullableString,
+  workFormat: nullableString,
+  employmentType: nullableString,
+  birthDate: dateSchema.nullable(),
+  phone: nullableString,
+  contactEmail: nullableString,
+  telegram: nullableString,
+  preferredContact: nullableString,
+  shortBio: nullableString,
+  about: nullableString,
+  educationLevel: nullableString,
+  skills: z.array(z.string().trim().min(1).max(60)),
+  portfolioCategories: z.array(z.string().trim().min(1).max(80)),
+  socialLinks: z.array(profileSocialLinkSchema),
+  education: z.array(profileEducationItemSchema),
+  languages: z.array(profileLanguageItemSchema),
+  additionalInfo: z.array(profileInfoItemSchema),
+  updatedAt: dateTimeSchema,
 })
+
+const optionalNullableText = (max: number, message = 'Текст слишком длинный') =>
+  z.string().trim().max(max, message).nullable().optional()
+
+export const profileUpdateSchema = z
+  .object({
+    fullName: optionalNullableText(160, 'Имя слишком длинное'),
+    initials: optionalNullableText(12, 'Инициалы слишком длинные'),
+    avatarUrl: optionalNullableText(2000, 'Ссылка слишком длинная'),
+    headline: optionalNullableText(160, 'Заголовок слишком длинный'),
+    specialization: optionalNullableText(240, 'Текст слишком длинный'),
+    location: optionalNullableText(160, 'Текст слишком длинный'),
+    workFormat: optionalNullableText(160, 'Текст слишком длинный'),
+    employmentType: optionalNullableText(240, 'Текст слишком длинный'),
+    birthDate: dateSchema.nullable().optional(),
+    phone: optionalNullableText(60, 'Номер слишком длинный'),
+    contactEmail: optionalNullableText(160, 'Email слишком длинный'),
+    telegram: optionalNullableText(200, 'Ссылка слишком длинная'),
+    preferredContact: optionalNullableText(120, 'Текст слишком длинный'),
+    shortBio: optionalNullableText(4000, 'Текст слишком длинный'),
+    about: optionalNullableText(30000, 'Текст слишком длинный'),
+    educationLevel: optionalNullableText(120, 'Текст слишком длинный'),
+    skills: z.array(z.string().trim().min(1).max(60, 'Навык слишком длинный')).optional(),
+    portfolioCategories: z.array(z.string().trim().min(1).max(80, 'Название слишком длинное')).optional(),
+    socialLinks: z.array(profileSocialLinkSchema).optional(),
+    education: z.array(profileEducationItemSchema).optional(),
+    languages: z.array(profileLanguageItemSchema).optional(),
+    additionalInfo: z.array(profileInfoItemSchema).optional(),
+  })
+  .refine((value) => Object.keys(value).length > 0, 'Нужно изменить хотя бы одно поле')
+
+export const profileExperienceSchema = z.object({
+  id: idSchema,
+  userId: idSchema,
+  company: z.string().trim().min(1, 'Введите компанию').max(160, 'Название слишком длинное'),
+  location: nullableString,
+  industry: nullableString,
+  position: z.string().trim().min(1, 'Введите должность').max(160, 'Название слишком длинное'),
+  startMonth: yearMonthSchema,
+  endMonth: yearMonthSchema.nullable(),
+  isCurrent: z.boolean(),
+  description: nullableString,
+  sortOrder: z.number().int(),
+  createdAt: dateTimeSchema,
+  updatedAt: dateTimeSchema,
+})
+
+const profileExperiencePayloadBaseSchema = z.object({
+  company: z.string().trim().min(1, 'Введите компанию').max(160, 'Название слишком длинное'),
+  location: optionalNullableText(120, 'Текст слишком длинный'),
+  industry: optionalNullableText(200, 'Текст слишком длинный'),
+  position: z.string().trim().min(1, 'Введите должность').max(160, 'Название слишком длинное'),
+  startMonth: yearMonthSchema,
+  endMonth: yearMonthSchema.nullable().optional(),
+  isCurrent: z.boolean().default(false),
+  description: z.string().max(16000, 'Описание слишком длинное').nullable().optional(),
+  sortOrder: z.number().int().optional(),
+})
+
+const refineProfileExperienceDates = (
+  value: { isCurrent?: boolean; startMonth?: string; endMonth?: string | null },
+  ctx: z.RefinementCtx,
+) => {
+  if (!value.isCurrent && value.startMonth && value.endMonth && value.endMonth < value.startMonth) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['endMonth'],
+      message: 'Дата окончания не может быть раньше даты начала',
+    })
+  }
+}
+
+export const profileExperiencePayloadSchema =
+  profileExperiencePayloadBaseSchema.superRefine(refineProfileExperienceDates)
+
+export const profileExperienceUpdateSchema = profileExperiencePayloadBaseSchema
+  .extend({ isCurrent: z.boolean().optional() })
+  .partial()
+  .superRefine(refineProfileExperienceDates)
+  .refine((value) => Object.keys(value).length > 0, 'Нужно изменить хотя бы одно поле')
+
+export const profilePortfolioItemSchema = z.object({
+  id: idSchema,
+  userId: idSchema,
+  title: z.string().trim().min(1, 'Введите название').max(160, 'Название слишком длинное'),
+  category: nullableString,
+  description: nullableString,
+  imageUrl: nullableString,
+  url: nullableString,
+  tags: z.array(z.string().trim().min(1).max(60)),
+  sortOrder: z.number().int(),
+  createdAt: dateTimeSchema,
+  updatedAt: dateTimeSchema,
+})
+
+const profilePortfolioPayloadBaseSchema = z.object({
+  title: z.string().trim().min(1, 'Введите название').max(160, 'Название слишком длинное'),
+  category: optionalNullableText(80, 'Название слишком длинное'),
+  description: z.string().max(4000, 'Описание слишком длинное').nullable().optional(),
+  imageUrl: optionalNullableText(2000, 'Ссылка слишком длинная'),
+  url: optionalNullableText(1000, 'Ссылка слишком длинная'),
+  tags: z.array(z.string().trim().min(1).max(60)).optional(),
+  sortOrder: z.number().int().optional(),
+})
+
+export const profilePortfolioPayloadSchema = profilePortfolioPayloadBaseSchema
+
+export const profilePortfolioUpdateSchema = profilePortfolioPayloadBaseSchema
+  .partial()
+  .refine((value) => Object.keys(value).length > 0, 'Нужно изменить хотя бы одно поле')
 
 export const projectSchema = z.object({
   id: idSchema,
@@ -438,6 +597,22 @@ export const noteTagIdsSchema = z.object({
 })
 
 export type Profile = z.infer<typeof profileSchema>
+export type ProfileUpdate = z.infer<typeof profileUpdateSchema>
+export type ProfileSocialLink = z.infer<typeof profileSocialLinkSchema>
+export type ProfileEducationItem = z.infer<typeof profileEducationItemSchema>
+export type ProfileLanguageItem = z.infer<typeof profileLanguageItemSchema>
+export type ProfileInfoItem = z.infer<typeof profileInfoItemSchema>
+export type ProfileExperience = z.infer<typeof profileExperienceSchema>
+export type ProfileExperiencePayload = z.infer<typeof profileExperiencePayloadSchema>
+export type ProfileExperienceUpdate = z.infer<typeof profileExperienceUpdateSchema>
+export type ProfilePortfolioItem = z.infer<typeof profilePortfolioItemSchema>
+export type ProfilePortfolioPayload = z.infer<typeof profilePortfolioPayloadSchema>
+export type ProfilePortfolioUpdate = z.infer<typeof profilePortfolioUpdateSchema>
+export type ProfileBundle = {
+  profile: Profile
+  experiences: ProfileExperience[]
+  portfolio: ProfilePortfolioItem[]
+}
 export type Project = z.infer<typeof projectSchema>
 export type PaymentType = z.infer<typeof paymentTypeSchema>
 export type TaskPaymentStatus = z.infer<typeof taskPaymentStatusSchema>

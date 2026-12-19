@@ -6,18 +6,22 @@ export const PropertyRow = ({
   label,
   error,
   plain,
+  align = 'center',
   children,
 }: {
   icon: LucideIcon
   label: string
   error?: string
   plain?: boolean
+  align?: 'center' | 'start'
   children: ReactNode
 }) => (
   <div className="py-1">
-    <div className="flex min-h-8 items-center gap-3">
-      <Icon className="size-4 shrink-0 text-muted-foreground" />
-      <span className="w-32 shrink-0 text-sm text-muted-foreground">{label}</span>
+    <div className={align === 'start' ? 'flex min-h-8 items-start gap-3' : 'flex min-h-8 items-center gap-3'}>
+      <Icon className={align === 'start' ? 'mt-2 size-4 shrink-0 text-muted-foreground' : 'size-4 shrink-0 text-muted-foreground'} />
+      <span className={align === 'start' ? 'w-32 shrink-0 pt-1.5 text-sm text-muted-foreground' : 'w-32 shrink-0 text-sm text-muted-foreground'}>
+        {label}
+      </span>
       <div
         className={
           plain

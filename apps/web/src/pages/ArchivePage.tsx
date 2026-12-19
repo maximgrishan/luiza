@@ -2,7 +2,8 @@ import type { Goal, Note, Project, Task } from '@luiza/shared'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Trash2 } from 'lucide-react'
 import { useState } from 'react'
-import { Button, ConfirmDeleteDialog, EmptyState, LoadingBlock, PageHeader, ProjectDot, SectionGroup, StatusBadge } from '../components/ui'
+import { ArchivePageSkeleton } from '../components/page-skeletons'
+import { Button, ConfirmDeleteDialog, EmptyState, PageHeader, ProjectDot, SectionGroup, StatusBadge } from '../components/ui'
 import { api } from '../lib/api'
 import { projectStatusLabel, taskStatusLabel } from '../lib/labels'
 import { formatDateLabel } from '../lib/utils'
@@ -182,9 +183,9 @@ export const ArchivePage = () => {
   return (
     <div className="min-h-full bg-background">
       <PageHeader title="Архивные" />
-      <div className="space-y-3 px-3 py-3 sm:px-5 sm:py-4">
+      <div className="space-y-3 p-3 sm:p-5">
         {archivedProjectsQuery.isLoading || cancelledTasksQuery.isLoading || deletedGoalsQuery.isLoading || deletedNotesQuery.isLoading ? (
-          <LoadingBlock />
+          <ArchivePageSkeleton />
         ) : archivedProjects.length === 0 && cancelledTasks.length === 0 && deletedGoals.length === 0 && deletedNotes.length === 0 ? (
           <EmptyState title="Архив пуст" description="Здесь появятся архивные проекты, отменённые задачи, удалённые цели и заметки." />
         ) : (

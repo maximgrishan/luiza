@@ -7,6 +7,7 @@ import { Controller, useForm } from 'react-hook-form'
 import { useNavigate, useParams } from 'react-router-dom'
 import { z } from 'zod'
 import { DatePicker, DateTimePicker, Select } from '../components/form-controls'
+import { GoalStepsSkeleton, GoalsListSkeleton } from '../components/page-skeletons'
 import { PropertyRow, sheetFooterClass, sheetTitleClass } from '../components/property-row'
 import { InlineStatusSelect, type StatusOption } from '../components/inline-controls'
 import { InlineRichTextEditor, RichTextEditor } from '../components/rich-text-editor'
@@ -14,7 +15,6 @@ import {
   Button,
   ConfirmDeleteDialog,
   EmptyState,
-  LoadingBlock,
   PageHeader,
   SectionGroup,
   Sheet,
@@ -748,10 +748,10 @@ export const GoalsPage = () => {
           </Button>
         }
       />
-      <div className="grid flex-1 grid-cols-1 content-start gap-3 px-3 py-3 sm:px-5 sm:py-4 lg:content-stretch lg:grid-cols-[260px_minmax(0,1fr)]">
+      <div className="grid flex-1 grid-cols-1 content-start gap-3 p-3 sm:p-5 lg:content-stretch lg:grid-cols-[260px_minmax(0,1fr)]">
         <SectionGroup title="Список целей">
           {goalsQuery.isLoading ? (
-            <LoadingBlock />
+            <GoalsListSkeleton />
           ) : goals.length === 0 ? (
             <div className="p-3">
               <EmptyState title="Пока нет целей" description="Создайте цель и добавляйте к ней шаги как к мини-задачам." />
@@ -889,7 +889,7 @@ export const GoalsPage = () => {
               }
             >
               {stepsQuery.isLoading ? (
-                <LoadingBlock />
+                <GoalStepsSkeleton />
               ) : rootSteps.length === 0 ? (
                 <div className="p-5">
                   <EmptyState title="Шагов пока нет" description="Добавьте первый шаг, чтобы декомпозировать цель." />

@@ -19,6 +19,11 @@ import {
   noteTagUpdateSchema,
   noteUpdateSchema,
   plainTextFromHtml,
+  profileExperiencePayloadSchema,
+  profileExperienceUpdateSchema,
+  profilePortfolioPayloadSchema,
+  profilePortfolioUpdateSchema,
+  profileUpdateSchema,
   projectPayloadSchema,
   projectUpdateSchema,
   scheduleEntryPayloadSchema,
@@ -42,6 +47,15 @@ import {
   type NoteTagPayload,
   type NoteTagUpdate,
   type NoteUpdate,
+  type ProfileEducationItem,
+  type ProfileExperiencePayload,
+  type ProfileExperienceUpdate,
+  type ProfileInfoItem,
+  type ProfileLanguageItem,
+  type ProfilePortfolioPayload,
+  type ProfilePortfolioUpdate,
+  type ProfileSocialLink,
+  type ProfileUpdate,
   type ProjectPayload,
   type ProjectUpdate,
   type ScheduleEntryPayload,
@@ -623,6 +637,32 @@ const stopRunningTaskTimers = async (userId: string, now: Date, exceptTaskId?: s
   return stoppedEntries
 }
 
+const syncScheduleTimeEntryToTask = async (userId: string, timeEntry: DbScheduleTimeEntry) => {
+  if (!timeEntry.ended_at || timeEntry.duration_seconds <= 0) return
+
+  const { data: scheduleRow, error: scheduleError } = await supabase
+    .from('schedule_entries')
+    .select('task_id,content')
+    .eq('id', timeEntry.schedule_entry_id)
+    .eq('user_id', userId)
+    .maybeSingle<{ task_id: string | null; content: string }>()
+
+  if (scheduleError || !scheduleRow?.task_id) return
+
+  const cleanTitle = plainTextFromHtml(scheduleRow.content) || scheduleRow.content
+  const noteText = timeEntry.note?.trim() || (cleanTitle ? `Из расписания: ${cleanTitle}` : 'Из расписания')
+
+  await supabase.from('task_time_entries').insert({
+    task_id: scheduleRow.task_id,
+    user_id: userId,
+    started_at: timeEntry.started_at,
+    ended_at: timeEntry.ended_at,
+    duration_seconds: timeEntry.duration_seconds,
+    note: noteText.slice(0, 240),
+    schedule_time_entry_id: timeEntry.id,
+  })
+}
+
 const stopRunningScheduleTimers = async (userId: string, now: Date, exceptEntryId?: string) => {
   const nowIso = now.toISOString()
   const { data: runningRows, error: runningError } = await supabase
@@ -645,7 +685,10 @@ const stopRunningScheduleTimers = async (userId: string, now: Date, exceptEntryI
       .select(scheduleTimeEntryColumns)
       .maybeSingle<DbScheduleTimeEntry>()
     if (stopError) throw stopError
-    if (stopped) stoppedEntries.push(mapScheduleTimeEntry(stopped))
+    if (stopped) {
+      await syncScheduleTimeEntryToTask(userId, stopped)
+      stoppedEntries.push(mapScheduleTimeEntry(stopped))
+    }
   }
   return stoppedEntries
 }
@@ -848,11 +891,19 @@ app.get('/api/health', (_request, response) => {
   response.json({ ok: true })
 })
 
+const createAuthClient = () =>
+  createClient(env.SUPABASE_URL, env.SUPABASE_SERVICE_ROLE_KEY, {
+    auth: {
+      autoRefreshToken: false,
+      persistSession: false,
+    },
+  })
+
 app.post(
   '/api/auth/sign-in',
   asyncHandler(async (request, response) => {
     const credentials = parseBody<AuthCredentials>(authCredentialsSchema, request.body)
-    const { data, error } = await supabase.auth.signInWithPassword(credentials)
+    const { data, error } = await createAuthClient().auth.signInWithPassword(credentials)
 
     if (error || !data.session || !data.user) {
       response.status(401).json({ error: localizeAuthError(error?.message, 'Не удалось войти') })
@@ -873,7 +924,7 @@ app.post(
   '/api/auth/refresh',
   asyncHandler(async (request, response) => {
     const { refresh_token } = parseBody(z.object({ refresh_token: z.string().min(1) }), request.body)
-    const { data, error } = await supabase.auth.refreshSession({ refresh_token })
+    const { data, error } = await createAuthClient().auth.refreshSession({ refresh_token })
 
     if (error || !data.session || !data.user) {
       response.status(401).json({ error: localizeAuthError(error?.message, 'Не удалось обновить сессию') })
@@ -1005,6 +1056,7 @@ app.get(
 const imageMimeExt: Record<string, string> = {
   'image/png': 'png',
   'image/jpeg': 'jpg',
+  'image/jpg': 'jpg',
   'image/webp': 'webp',
   'image/gif': 'gif',
   'image/svg+xml': 'svg',
@@ -1015,11 +1067,12 @@ app.post(
   express.raw({ type: Object.keys(imageMimeExt), limit: '10mb' }),
   asyncHandler(async (request, response) => {
     const userId = (request as AuthedRequest).user.id
-    const contentType = (request.headers['content-type'] ?? '').split(';')[0]?.trim().toLowerCase() ?? ''
-    const ext = imageMimeExt[contentType]
+    const rawContentType = (request.headers['content-type'] ?? '').split(';')[0]?.trim().toLowerCase() ?? ''
+    const ext = imageMimeExt[rawContentType]
     if (!ext) {
       throw new ResponseError(400, 'Неподдерживаемый формат изображения')
     }
+    const contentType = rawContentType === 'image/jpg' ? 'image/jpeg' : rawContentType
     const body = request.body as Buffer
     if (!Buffer.isBuffer(body) || body.length === 0) {
       throw new ResponseError(400, 'Пустой файл изображения')
@@ -1289,6 +1342,7 @@ app.patch(
     if (payload.projectId !== undefined) update.project_id = payload.projectId
     if (payload.parentTaskId !== undefined) update.parent_task_id = payload.parentTaskId
     if (payload.title !== undefined) update.title = payload.title
+    if (payload.category !== undefined) update.category = payload.category || null
     if (payload.description !== undefined) update.description = payload.description ?? null
     if (payload.startAt !== undefined) update.start_at = payload.startAt
     if (payload.endAt !== undefined) update.end_at = payload.endAt
@@ -1849,6 +1903,8 @@ app.post(
       throw error
     }
 
+    await syncScheduleTimeEntryToTask(userId, data)
+
     response.json({ item: mapScheduleTimeEntry(data) })
   }),
 )
@@ -1878,6 +1934,8 @@ app.post(
     if (error) {
       throw error
     }
+
+    await syncScheduleTimeEntryToTask(userId, data)
 
     response.status(201).json({ item: mapScheduleTimeEntry(data) })
   }),
@@ -1928,6 +1986,18 @@ app.patch(
     if (error) {
       throw error
     }
+
+    const syncedUpdate: Record<string, unknown> = {
+      started_at: data.started_at,
+      ended_at: data.ended_at,
+      duration_seconds: data.duration_seconds,
+    }
+    if (payload.note !== undefined) syncedUpdate.note = payload.note ?? null
+    await supabase
+      .from('task_time_entries')
+      .update(syncedUpdate)
+      .eq('schedule_time_entry_id', timeId)
+      .eq('user_id', userId)
 
     response.json({ item: mapScheduleTimeEntry(data) })
   }),
@@ -2029,6 +2099,7 @@ app.patch(
     const update: Record<string, unknown> = {}
 
     if (payload.title !== undefined) update.title = payload.title
+    if (payload.category !== undefined) update.category = payload.category || null
     if (payload.description !== undefined) update.description = payload.description ?? null
     if (payload.targetDate !== undefined) update.target_date = payload.targetDate
     if (payload.status !== undefined) update.status = payload.status
@@ -2196,6 +2267,7 @@ app.patch(
 
     if (payload.parentStepId !== undefined) update.parent_step_id = payload.parentStepId
     if (payload.title !== undefined) update.title = payload.title
+    if (payload.category !== undefined) update.category = payload.category || null
     if (payload.description !== undefined) update.description = payload.description ?? null
     if (payload.startAt !== undefined) update.start_at = payload.startAt
     if (payload.endAt !== undefined) update.end_at = payload.endAt
@@ -2528,6 +2600,408 @@ app.delete(
     const { data, error } = await supabase.from('note_items').delete().eq('id', itemId).eq('note_id', noteId).select('id').maybeSingle()
     if (error) throw error
     if (!data) throw new ResponseError(404, 'Пункт заметки не найден')
+    response.status(204).send()
+  }),
+)
+
+type DbProfile = {
+  id: string
+  email: string
+  full_name: string | null
+  initials: string | null
+  avatar_url: string | null
+  headline: string | null
+  specialization: string | null
+  location: string | null
+  work_format: string | null
+  employment_type: string | null
+  birth_date: string | null
+  phone: string | null
+  contact_email: string | null
+  telegram: string | null
+  preferred_contact: string | null
+  short_bio: string | null
+  about: string | null
+  education_level: string | null
+  skills: string[] | null
+  portfolio_categories: string[] | null
+  social_links: ProfileSocialLink[] | null
+  education: ProfileEducationItem[] | null
+  languages: ProfileLanguageItem[] | null
+  additional_info: ProfileInfoItem[] | null
+  updated_at: string
+}
+
+type DbProfileExperience = {
+  id: string
+  user_id: string
+  company: string
+  location: string | null
+  industry: string | null
+  position: string
+  start_month: string
+  end_month: string | null
+  is_current: boolean
+  description: string | null
+  sort_order: number
+  created_at: string
+  updated_at: string
+}
+
+type DbProfilePortfolio = {
+  id: string
+  user_id: string
+  title: string
+  category: string | null
+  description: string | null
+  image_url: string | null
+  url: string | null
+  tags: string[] | null
+  sort_order: number
+  created_at: string
+  updated_at: string
+}
+
+const profileColumns =
+  'id,email,full_name,initials,avatar_url,headline,specialization,location,work_format,employment_type,birth_date,phone,contact_email,telegram,preferred_contact,short_bio,about,education_level,skills,portfolio_categories,social_links,education,languages,additional_info,updated_at'
+const profileExperienceColumns =
+  'id,user_id,company,location,industry,position,start_month,end_month,is_current,description,sort_order,created_at,updated_at'
+const profilePortfolioColumns =
+  'id,user_id,title,category,description,image_url,url,tags,sort_order,created_at,updated_at'
+
+const mapProfile = (row: DbProfile) => ({
+  id: row.id,
+  email: row.email,
+  fullName: row.full_name ?? null,
+  initials: row.initials ?? null,
+  avatarUrl: row.avatar_url ?? null,
+  headline: row.headline ?? null,
+  specialization: row.specialization ?? null,
+  location: row.location ?? null,
+  workFormat: row.work_format ?? null,
+  employmentType: row.employment_type ?? null,
+  birthDate: row.birth_date ?? null,
+  phone: row.phone ?? null,
+  contactEmail: row.contact_email ?? null,
+  telegram: row.telegram ?? null,
+  preferredContact: row.preferred_contact ?? null,
+  shortBio: row.short_bio ?? null,
+  about: row.about ?? null,
+  educationLevel: row.education_level ?? null,
+  skills: Array.isArray(row.skills) ? row.skills : [],
+  portfolioCategories: Array.isArray(row.portfolio_categories) ? row.portfolio_categories : [],
+  socialLinks: Array.isArray(row.social_links) ? row.social_links : [],
+  education: Array.isArray(row.education) ? row.education : [],
+  languages: Array.isArray(row.languages) ? row.languages : [],
+  additionalInfo: Array.isArray(row.additional_info) ? row.additional_info : [],
+  updatedAt: row.updated_at,
+})
+
+const mapProfileExperience = (row: DbProfileExperience) => ({
+  id: row.id,
+  userId: row.user_id,
+  company: row.company,
+  location: row.location ?? null,
+  industry: row.industry ?? null,
+  position: row.position,
+  startMonth: row.start_month,
+  endMonth: row.end_month ?? null,
+  isCurrent: Boolean(row.is_current),
+  description: row.description ?? null,
+  sortOrder: row.sort_order,
+  createdAt: row.created_at,
+  updatedAt: row.updated_at,
+})
+
+const mapProfilePortfolio = (row: DbProfilePortfolio) => ({
+  id: row.id,
+  userId: row.user_id,
+  title: row.title,
+  category: row.category ?? null,
+  description: row.description ?? null,
+  imageUrl: row.image_url ?? null,
+  url: row.url ?? null,
+  tags: Array.isArray(row.tags) ? row.tags : [],
+  sortOrder: row.sort_order,
+  createdAt: row.created_at,
+  updatedAt: row.updated_at,
+})
+
+const ensureProfileRow = async (userId: string, email: string | null) => {
+  const { data, error } = await supabase
+    .from('profiles')
+    .select(profileColumns)
+    .eq('id', userId)
+    .maybeSingle<DbProfile>()
+
+  if (error) throw error
+  if (data) return data
+
+  const { data: created, error: insertError } = await supabase
+    .from('profiles')
+    .insert({ id: userId, email: email ?? '' })
+    .select(profileColumns)
+    .single<DbProfile>()
+
+  if (insertError) throw insertError
+  return created
+}
+
+const getNextSortOrder = async (table: 'profile_experiences' | 'profile_portfolio', userId: string) => {
+  const { data, error } = await supabase
+    .from(table)
+    .select('sort_order')
+    .eq('user_id', userId)
+    .order('sort_order', { ascending: false })
+    .limit(1)
+
+  if (error) throw error
+  return ((data?.[0] as { sort_order: number } | undefined)?.sort_order ?? -1) + 1
+}
+
+app.get(
+  '/api/profile',
+  asyncHandler(async (request, response) => {
+    const authed = request as AuthedRequest
+    const userId = authed.user.id
+
+    const [profileRow, experiencesRes, portfolioRes] = await Promise.all([
+      ensureProfileRow(userId, authed.user.email),
+      supabase
+        .from('profile_experiences')
+        .select(profileExperienceColumns)
+        .eq('user_id', userId)
+        .order('is_current', { ascending: false })
+        .order('start_month', { ascending: false })
+        .order('sort_order', { ascending: true }),
+      supabase
+        .from('profile_portfolio')
+        .select(profilePortfolioColumns)
+        .eq('user_id', userId)
+        .order('sort_order', { ascending: true })
+        .order('created_at', { ascending: false }),
+    ])
+
+    if (experiencesRes.error) throw experiencesRes.error
+    if (portfolioRes.error) throw portfolioRes.error
+
+    response.json({
+      profile: mapProfile(profileRow),
+      experiences: ((experiencesRes.data ?? []) as DbProfileExperience[]).map(mapProfileExperience),
+      portfolio: ((portfolioRes.data ?? []) as DbProfilePortfolio[]).map(mapProfilePortfolio),
+    })
+  }),
+)
+
+app.patch(
+  '/api/profile',
+  asyncHandler(async (request, response) => {
+    const authed = request as AuthedRequest
+    const userId = authed.user.id
+    const payload = parseBody<ProfileUpdate>(profileUpdateSchema, request.body)
+
+    await ensureProfileRow(userId, authed.user.email)
+
+    const update: Record<string, unknown> = {}
+    if (payload.fullName !== undefined) update.full_name = payload.fullName || null
+    if (payload.initials !== undefined) update.initials = payload.initials || null
+    if (payload.avatarUrl !== undefined) update.avatar_url = payload.avatarUrl || null
+    if (payload.headline !== undefined) update.headline = payload.headline || null
+    if (payload.specialization !== undefined) update.specialization = payload.specialization || null
+    if (payload.location !== undefined) update.location = payload.location || null
+    if (payload.workFormat !== undefined) update.work_format = payload.workFormat || null
+    if (payload.employmentType !== undefined) update.employment_type = payload.employmentType || null
+    if (payload.birthDate !== undefined) update.birth_date = payload.birthDate || null
+    if (payload.phone !== undefined) update.phone = payload.phone || null
+    if (payload.contactEmail !== undefined) update.contact_email = payload.contactEmail || null
+    if (payload.telegram !== undefined) update.telegram = payload.telegram || null
+    if (payload.preferredContact !== undefined) update.preferred_contact = payload.preferredContact || null
+    if (payload.shortBio !== undefined) update.short_bio = payload.shortBio || null
+    if (payload.about !== undefined) update.about = payload.about || null
+    if (payload.educationLevel !== undefined) update.education_level = payload.educationLevel || null
+    if (payload.skills !== undefined) update.skills = payload.skills
+    if (payload.portfolioCategories !== undefined) update.portfolio_categories = payload.portfolioCategories
+    if (payload.socialLinks !== undefined) update.social_links = payload.socialLinks
+    if (payload.education !== undefined) update.education = payload.education
+    if (payload.languages !== undefined) update.languages = payload.languages
+    if (payload.additionalInfo !== undefined) update.additional_info = payload.additionalInfo
+
+    const { data, error } = await supabase
+      .from('profiles')
+      .update(update)
+      .eq('id', userId)
+      .select(profileColumns)
+      .single<DbProfile>()
+
+    if (error) throw error
+    response.json({ profile: mapProfile(data) })
+  }),
+)
+
+app.post(
+  '/api/profile/experiences',
+  asyncHandler(async (request, response) => {
+    const authed = request as AuthedRequest
+    const userId = authed.user.id
+    const payload = parseBody<ProfileExperiencePayload>(profileExperiencePayloadSchema, request.body)
+
+    await ensureProfileRow(userId, authed.user.email)
+    const sortOrder = payload.sortOrder ?? (await getNextSortOrder('profile_experiences', userId))
+
+    const { data, error } = await supabase
+      .from('profile_experiences')
+      .insert({
+        user_id: userId,
+        company: payload.company,
+        location: payload.location || null,
+        industry: payload.industry || null,
+        position: payload.position,
+        start_month: payload.startMonth,
+        end_month: payload.isCurrent ? null : (payload.endMonth || null),
+        is_current: payload.isCurrent,
+        description: payload.description ?? null,
+        sort_order: sortOrder,
+      })
+      .select(profileExperienceColumns)
+      .single<DbProfileExperience>()
+
+    if (error) throw error
+    response.status(201).json({ item: mapProfileExperience(data) })
+  }),
+)
+
+app.patch(
+  '/api/profile/experiences/:id',
+  asyncHandler(async (request, response) => {
+    const userId = (request as AuthedRequest).user.id
+    const experienceId = routeParam(request.params.id)
+    const payload = parseBody<ProfileExperienceUpdate>(profileExperienceUpdateSchema, request.body)
+
+    const update: Record<string, unknown> = {}
+    if (payload.company !== undefined) update.company = payload.company
+    if (payload.location !== undefined) update.location = payload.location || null
+    if (payload.industry !== undefined) update.industry = payload.industry || null
+    if (payload.position !== undefined) update.position = payload.position
+    if (payload.startMonth !== undefined) update.start_month = payload.startMonth
+    if (payload.isCurrent !== undefined) update.is_current = payload.isCurrent
+    if (payload.isCurrent === true) {
+      update.end_month = null
+    } else if (payload.endMonth !== undefined) {
+      update.end_month = payload.endMonth || null
+    }
+    if (payload.description !== undefined) update.description = payload.description ?? null
+    if (payload.sortOrder !== undefined) update.sort_order = payload.sortOrder
+
+    const { data, error } = await supabase
+      .from('profile_experiences')
+      .update(update)
+      .eq('id', experienceId)
+      .eq('user_id', userId)
+      .select(profileExperienceColumns)
+      .maybeSingle<DbProfileExperience>()
+
+    if (error) throw error
+    if (!data) throw new ResponseError(404, 'Запись опыта не найдена')
+    response.json({ item: mapProfileExperience(data) })
+  }),
+)
+
+app.delete(
+  '/api/profile/experiences/:id',
+  asyncHandler(async (request, response) => {
+    const userId = (request as AuthedRequest).user.id
+    const experienceId = routeParam(request.params.id)
+
+    const { data, error } = await supabase
+      .from('profile_experiences')
+      .delete()
+      .eq('id', experienceId)
+      .eq('user_id', userId)
+      .select('id')
+      .maybeSingle()
+
+    if (error) throw error
+    if (!data) throw new ResponseError(404, 'Запись опыта не найдена')
+    response.status(204).send()
+  }),
+)
+
+app.post(
+  '/api/profile/portfolio',
+  asyncHandler(async (request, response) => {
+    const authed = request as AuthedRequest
+    const userId = authed.user.id
+    const payload = parseBody<ProfilePortfolioPayload>(profilePortfolioPayloadSchema, request.body)
+
+    await ensureProfileRow(userId, authed.user.email)
+    const sortOrder = payload.sortOrder ?? (await getNextSortOrder('profile_portfolio', userId))
+
+    const { data, error } = await supabase
+      .from('profile_portfolio')
+      .insert({
+        user_id: userId,
+        title: payload.title,
+        category: payload.category || null,
+        description: payload.description ?? null,
+        image_url: payload.imageUrl || null,
+        url: payload.url || null,
+        tags: payload.tags ?? [],
+        sort_order: sortOrder,
+      })
+      .select(profilePortfolioColumns)
+      .single<DbProfilePortfolio>()
+
+    if (error) throw error
+    response.status(201).json({ item: mapProfilePortfolio(data) })
+  }),
+)
+
+app.patch(
+  '/api/profile/portfolio/:id',
+  asyncHandler(async (request, response) => {
+    const userId = (request as AuthedRequest).user.id
+    const portfolioId = routeParam(request.params.id)
+    const payload = parseBody<ProfilePortfolioUpdate>(profilePortfolioUpdateSchema, request.body)
+
+    const update: Record<string, unknown> = {}
+    if (payload.title !== undefined) update.title = payload.title
+    if (payload.category !== undefined) update.category = payload.category || null
+    if (payload.description !== undefined) update.description = payload.description ?? null
+    if (payload.imageUrl !== undefined) update.image_url = payload.imageUrl || null
+    if (payload.url !== undefined) update.url = payload.url || null
+    if (payload.tags !== undefined) update.tags = payload.tags
+    if (payload.sortOrder !== undefined) update.sort_order = payload.sortOrder
+
+    const { data, error } = await supabase
+      .from('profile_portfolio')
+      .update(update)
+      .eq('id', portfolioId)
+      .eq('user_id', userId)
+      .select(profilePortfolioColumns)
+      .maybeSingle<DbProfilePortfolio>()
+
+    if (error) throw error
+    if (!data) throw new ResponseError(404, 'Работа не найдена')
+    response.json({ item: mapProfilePortfolio(data) })
+  }),
+)
+
+app.delete(
+  '/api/profile/portfolio/:id',
+  asyncHandler(async (request, response) => {
+    const userId = (request as AuthedRequest).user.id
+    const portfolioId = routeParam(request.params.id)
+
+    const { data, error } = await supabase
+      .from('profile_portfolio')
+      .delete()
+      .eq('id', portfolioId)
+      .eq('user_id', userId)
+      .select('id')
+      .maybeSingle()
+
+    if (error) throw error
+    if (!data) throw new ResponseError(404, 'Работа не найдена')
     response.status(204).send()
   }),
 )

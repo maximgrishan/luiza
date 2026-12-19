@@ -18,6 +18,7 @@ import {
   Settings,
   StickyNote,
   Target,
+  User,
   X,
   type LucideIcon,
 } from 'lucide-react'
@@ -107,6 +108,15 @@ export const AppShell = ({
             </button>
           </DropdownMenuTrigger>
           <DropdownMenuContent className="w-56" align="start">
+            <DropdownMenuItem
+              onClick={() => {
+                onNavigate?.()
+                navigate('/profile')
+              }}
+            >
+              <User />
+              Профиль
+            </DropdownMenuItem>
             <DropdownMenuItem
               onClick={() => {
                 onNavigate?.()

@@ -13,6 +13,7 @@ import { SchedulePage } from './pages/SchedulePage'
 import { GoalsPage } from './pages/GoalsPage'
 import { ArchivePage } from './pages/ArchivePage'
 import { NotesPage } from './pages/NotesPage'
+import { ProfilePage } from './pages/ProfilePage'
 import { SettingsPage } from './pages/SettingsPage'
 
 const ProtectedLayout = ({ session }: { session: AuthSession }) => {
@@ -69,6 +70,7 @@ const AppRoutes = ({ session, refreshSession }: { session: AuthSession | null; r
         <Route path="/goals" element={<GoalsPage />} />
         <Route path="/goals/:goalId" element={<GoalsPage />} />
         <Route path="/notes" element={<NotesPage />} />
+        <Route path="/profile" element={<ProfilePage />} />
         <Route path="/archive" element={<ArchivePage />} />
         <Route path="/settings" element={<SettingsPage />} />
       </Route>

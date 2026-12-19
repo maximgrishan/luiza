@@ -31,6 +31,15 @@ import type {
   NoteTagPayload,
   NoteTagUpdate,
   NoteUpdate,
+  Profile,
+  ProfileBundle,
+  ProfileExperience,
+  ProfileExperiencePayload,
+  ProfileExperienceUpdate,
+  ProfilePortfolioItem,
+  ProfilePortfolioPayload,
+  ProfilePortfolioUpdate,
+  ProfileUpdate,
 } from '@luiza/shared'
 import { type AuthSession, readSession, subscribeSession, writeSession } from './supabase'
 
@@ -273,4 +282,16 @@ export const api = {
   updateNoteTag: (id: string, body: NoteTagUpdate) =>
     request<{ item: NoteTag }>(`/api/note-tags/${id}`, { method: 'PATCH', body }),
   deleteNoteTag: (id: string) => request<void>(`/api/note-tags/${id}`, { method: 'DELETE' }),
+  getProfile: () => request<ProfileBundle>('/api/profile'),
+  updateProfile: (body: ProfileUpdate) => request<{ profile: Profile }>('/api/profile', { method: 'PATCH', body }),
+  createProfileExperience: (body: ProfileExperiencePayload) =>
+    request<{ item: ProfileExperience }>('/api/profile/experiences', { method: 'POST', body }),
+  updateProfileExperience: (id: string, body: ProfileExperienceUpdate) =>
+    request<{ item: ProfileExperience }>(`/api/profile/experiences/${id}`, { method: 'PATCH', body }),
+  deleteProfileExperience: (id: string) => request<void>(`/api/profile/experiences/${id}`, { method: 'DELETE' }),
+  createProfilePortfolioItem: (body: ProfilePortfolioPayload) =>
+    request<{ item: ProfilePortfolioItem }>('/api/profile/portfolio', { method: 'POST', body }),
+  updateProfilePortfolioItem: (id: string, body: ProfilePortfolioUpdate) =>
+    request<{ item: ProfilePortfolioItem }>(`/api/profile/portfolio/${id}`, { method: 'PATCH', body }),
+  deleteProfilePortfolioItem: (id: string) => request<void>(`/api/profile/portfolio/${id}`, { method: 'DELETE' }),
 }
